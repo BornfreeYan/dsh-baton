@@ -601,6 +601,10 @@ window.__ModuleLoader__.load({
     const STORE_ORDER = 'baton.columnOrder'
     const STORE_HIDDEN = 'baton.columnHidden'
     const STORE_DETAIL_W = 'baton.detailWidth'
+    const STORE_VIEW = 'baton.view'
+    const STORE_SORT = 'baton.sort'
+    const STORE_GROUP = 'baton.group'
+    const STORE_MODE = 'baton.viewMode'
     const STORE_SUMMARY = 'baton.showSummary'
 
     const COLUMN_DEFS = [
@@ -1386,9 +1390,13 @@ select.bt-input{height:32px}
     function Board() {
       const snapshot = useSyncStore(board.subscribe, board.getSnapshot, board.getSnapshot)
       const [now, setNow] = useState(() => Date.now())
-      const [view, setView] = useState({ status: 'open', range: 'all' })
-      const [sort, setSort] = useState('start-asc')
-      const [viewMode, setViewMode] = useState('list')
+      const [view, setView] = useState(() => {
+        const stored = readLocal(STORE_VIEW, null)
+        if (stored !== null && typeof stored === 'object' && typeof stored.status === 'string' && typeof stored.range === 'string') return stored
+        return { status: 'open', range: 'all' }
+      })
+      const [sort, setSort] = useState(() => readLocal(STORE_SORT, 'start-asc'))
+      const [viewMode, setViewMode] = useState(() => readLocal(STORE_MODE, 'list'))
       const [selectedId, setSelectedId] = useState(null)
       const [columnOrder, setColumnOrder] = useState(() => {
         const stored = readLocal(STORE_ORDER, null)
@@ -1404,7 +1412,7 @@ select.bt-input{height:32px}
         return DEFAULT_HIDDEN
       })
       const [columnDrag, setColumnDrag] = useState(null)
-      const [group, setGroup] = useState('none')
+      const [group, setGroup] = useState(() => readLocal(STORE_GROUP, 'none'))
       const [detailWidth, setDetailWidth] = useState(() => {
         const stored = readLocal(STORE_DETAIL_W, null)
         return typeof stored === 'number' && stored >= 280 && stored <= 640 ? stored : 340
@@ -1420,6 +1428,11 @@ select.bt-input{height:32px}
         const timer = setInterval(() => setNow(Date.now()), 20000)
         return () => clearInterval(timer)
       }, [])
+
+      useEffect(() => { writeLocal(STORE_VIEW, view) }, [view])
+      useEffect(() => { writeLocal(STORE_SORT, sort) }, [sort])
+      useEffect(() => { writeLocal(STORE_GROUP, group) }, [group])
+      useEffect(() => { writeLocal(STORE_MODE, viewMode) }, [viewMode])
 
       useEffect(() => {
         if (banner === null) return undefined
