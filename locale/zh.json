@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "任务板",
+    "description": "带时间的一次性任务，配列表视图：在对话里建、到点弹提醒、需要代干的任务交给 agent 跑。数据和提醒都留在 DeepSeek Harness 里。",
+    "detail": "docs/DETAIL.md"
+  }
+}

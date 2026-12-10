@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Task board",
+    "description": "Scheduled tasks with a board view: create them in chat, get a reminder when they start, and let the agent handle the ones marked as delegated. Runs inside DeepSeek Harness and keeps its data on the Host.",
+    "detail": "docs/DETAIL.md"
+  }
+}

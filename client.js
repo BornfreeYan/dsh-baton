@@ -1,0 +1,1685 @@
+/**
+ * Baton (任务板) — browser half.
+ *
+ * Registers one global panel (`main` keyed `baton`), its sidebar entry, and a
+ * root overlay for start-time reminders. All board data comes from the Host
+ * half over `/baton/api`; this file holds no authority, only the view.
+ *
+ * @module dsh-baton/client
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-baton',
+  factory(require) {
+    'use strict'
+
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useRef, useCallback } = React
+
+    /**
+     * `useSyncExternalStore` with a minimal fallback for older React builds.
+     * @param {(listener: () => void) => () => void} subscribe - subscription.
+     * @param {() => any} getSnapshot - reader.
+     * @returns {any} the snapshot.
+     */
+    const useSyncStore = React.useSyncExternalStore
+      ? React.useSyncExternalStore
+      : (subscribe, getSnapshot) => {
+        const [value, setValue] = useState(getSnapshot)
+        useEffect(() => {
+          const unsubscribe = subscribe(() => setValue(getSnapshot()))
+          return typeof unsubscribe === 'function' ? unsubscribe : undefined
+        }, [subscribe, getSnapshot])
+        return value
+      }
+
+    const PANEL_ID = 'baton'
+    const API = '/baton/api'
+    const POLL_VISIBLE_MS = 3000
+    const POLL_HIDDEN_MS = 10000
+    const REMINDER_WINDOW_MS = 120000
+
+    /* ------------------------------------------------------------------ i18n */
+
+    const TEXT = {
+      zh: {
+        panel: '任务板',
+        title: '任务板',
+        newTask: '新建',
+        refresh: '刷新',
+        refreshNow: '刷新',
+        empty: '这个条件下没有任务',
+        emptyHint: '在对话里说一句“明天 19:30 读第三章，提醒我”，或者点右上角「新建」。',
+        errorLoad: '读不到任务板数据',
+        errorOp: '操作没有完成',
+        retry: '重试',
+        colTask: '任务',
+        colCategory: '分类',
+        colStart: '开始',
+        colEnd: '结束',
+        colStatus: '状态',
+        colMode: '执行方式',
+        colWorkspace: '工作区',
+        columns: '列',
+        showSummary: '任务下方的摘要（内容首行）',
+        filterStatus: '状态',
+        filterRange: '时间',
+        categories: '分类',
+        sort: '排序',
+        sortStartAsc: '开始 ↑',
+        sortStartDesc: '开始 ↓',
+        sortCategory: '分类',
+        sortStatus: '状态',
+        statusOpen: '未完成',
+        statusAll: '全部',
+        statusPending: '未开始',
+        statusRunning: '进行中',
+        statusDone: '已完成',
+        statusExpired: '已过期',
+        rangeAll: '全部',
+        rangeToday: '今天',
+        rangeTomorrow: '明天',
+        rangeWeek: '本周',
+        rangeMonth: '本月',
+        rangeNext7: '未来 7 天',
+        rangePast7: '过去 7 天',
+        rangeOverdue: '已过期',
+        modeNotify: '提醒',
+        modeAuto: '代干',
+        today: '今天',
+        tomorrow: '明天',
+        detailContent: '内容（发给 agent 的指令）',
+        detailNone: '（没有填内容）',
+        detailStart: '开始',
+        detailEnd: '结束',
+        detailCategory: '分类',
+        detailWorkspace: '工作区',
+        detailMode: '执行方式',
+        detailUnset: '未设置',
+        detailNoWorkspace: '未绑定',
+        detailNoCategory: '未分类',
+        start: '开始',
+        done: '完成',
+        delete: '删除',
+        close: '关闭',
+        cancel: '取消',
+        confirm: '确定',
+        save: '保存',
+        create: '建任务',
+        clear: '清除',
+        expiredHint: '已过期，仍可点开始',
+        repair: '待修复',
+        newTitle: '任务名',
+        newTitlePlaceholder: '一行能看懂',
+        newStart: '开始时间',
+        newEnd: '结束时间（可留空）',
+        newContent: '内容',
+        newContentPlaceholder: '提醒类任务写给自己看；代干类任务写给 agent 的指令。',
+        newMode: '执行方式',
+        newModeNotifyHint: '到点只在页面弹提醒，不开对话',
+        newModeAutoHint: '到点自动开一个新会话，让 agent 按内容去做',
+        autoNoWorkspace: '不绑工作区也能代干，新会话会用宿主的默认项目目录。',
+        newWorkspace: '工作区',
+        newCategory: '分类',
+        none: '不绑定',
+        pickWorkspace: '选择工作区',
+        createWorkspace: '新建工作区（填目录绝对路径）',
+        createWorkspaceAction: '新建并选用',
+        workspacePathPlaceholder: '例如 D:\\KnowledgeBase\\1 English',
+        deleteTitle: '删除这条任务？',
+        deleteBody: '删除后不能恢复，到点触发的记录也会一起删掉。',
+        reminderTitle: '任务开始了',
+        reminderGo: '去任务板',
+        reminderOk: '知道了',
+        askNotify: '开启系统通知',
+        notifyGranted: '系统通知已开启',
+        notifyDenied: '浏览器拒绝了通知权限',
+        addCategory: '＋ 新增分类',
+        obsidianHint: '',
+        reserved: '兜底',
+        cannotDeleteReserved: '兜底分类不能删除',
+        justNow: '刚刚',
+        loading: '读取中…',
+        countSuffix: '条',
+        warningPast: '开始时间已过，没有触发',
+        warningSchedule: '触发没建起来',
+        warningMissing: '触发记录不见了，改一下时间会重建',
+        warningDeleteFailed: '旧触发删不掉',
+      },
+      en: {
+        panel: 'Task board',
+        title: 'Task board',
+        newTask: 'New',
+        refresh: 'Refresh',
+        refreshNow: 'Refresh',
+        empty: 'No tasks match this filter',
+        emptyHint: 'Ask in chat for one, or use New in the top right.',
+        errorLoad: 'Could not read the task board',
+        errorOp: 'The operation did not complete',
+        retry: 'Retry',
+        colTask: 'Task',
+        colCategory: 'Category',
+        colStart: 'Start',
+        colEnd: 'End',
+        colStatus: 'Status',
+        colMode: 'Mode',
+        colWorkspace: 'Workspace',
+        columns: 'Columns',
+        showSummary: 'Summary under the task (first line of the content)',
+        filterStatus: 'Status',
+        filterRange: 'Time',
+        categories: 'Categories',
+        sort: 'Sort',
+        sortStartAsc: 'Start ↑',
+        sortStartDesc: 'Start ↓',
+        sortCategory: 'Category',
+        sortStatus: 'Status',
+        statusOpen: 'Open',
+        statusAll: 'All',
+        statusPending: 'Not started',
+        statusRunning: 'In progress',
+        statusDone: 'Done',
+        statusExpired: 'Expired',
+        rangeAll: 'All',
+        rangeToday: 'Today',
+        rangeTomorrow: 'Tomorrow',
+        rangeWeek: 'This week',
+        rangeMonth: 'This month',
+        rangeNext7: 'Next 7 days',
+        rangePast7: 'Past 7 days',
+        rangeOverdue: 'Expired',
+        modeNotify: 'Remind',
+        modeAuto: 'Delegate',
+        today: 'Today',
+        tomorrow: 'Tomorrow',
+        detailContent: 'Content (instruction for the agent)',
+        detailNone: '(no content)',
+        detailStart: 'Start',
+        detailEnd: 'End',
+        detailCategory: 'Category',
+        detailWorkspace: 'Workspace',
+        detailMode: 'Mode',
+        detailUnset: 'Not set',
+        detailNoWorkspace: 'Not bound',
+        detailNoCategory: 'Uncategorized',
+        start: 'Start',
+        done: 'Done',
+        delete: 'Delete',
+        close: 'Close',
+        cancel: 'Cancel',
+        confirm: 'OK',
+        save: 'Save',
+        create: 'Create',
+        clear: 'Clear',
+        expiredHint: 'Expired, you can still start it',
+        repair: 'Needs repair',
+        newTitle: 'Task name',
+        newTitlePlaceholder: 'One readable line',
+        newStart: 'Start time',
+        newEnd: 'End time (optional)',
+        newContent: 'Content',
+        newContentPlaceholder: 'For reminders write to yourself; for delegated tasks write the instruction.',
+        newMode: 'Mode',
+        newModeNotifyHint: 'Only raises a reminder in the page, opens no conversation',
+        newModeAutoHint: 'Opens a new conversation and lets the agent do the work',
+        autoNoWorkspace: 'Delegating works without a workspace; the new conversation uses the Host default directory.',
+        newWorkspace: 'Workspace',
+        newCategory: 'Category',
+        none: 'None',
+        pickWorkspace: 'Pick a workspace',
+        createWorkspace: 'New workspace (absolute directory path)',
+        createWorkspaceAction: 'Create and use',
+        workspacePathPlaceholder: 'e.g. D:\\KnowledgeBase\\1 English',
+        deleteTitle: 'Delete this task?',
+        deleteBody: 'It cannot be undone, and its trigger record is removed with it.',
+        reminderTitle: 'A task just started',
+        reminderGo: 'Open the board',
+        reminderOk: 'Dismiss',
+        askNotify: 'Enable system notifications',
+        notifyGranted: 'System notifications are on',
+        notifyDenied: 'The browser refused notification permission',
+        addCategory: '＋ New category',
+        obsidianHint: '',
+        reserved: 'fallback',
+        cannotDeleteReserved: 'The fallback category cannot be deleted',
+        justNow: 'just now',
+        loading: 'Loading…',
+        countSuffix: '',
+        warningPast: 'The start time has passed, so nothing was scheduled',
+        warningSchedule: 'The trigger was not created',
+        warningMissing: 'The trigger record is gone; change the time to rebuild it',
+        warningDeleteFailed: 'The old trigger could not be deleted',
+      },
+    }
+
+    const DICT = (() => {
+      const raw = (typeof navigator !== 'undefined' && navigator.language) || 'zh'
+      return raw.toLowerCase().indexOf('zh') === 0 ? TEXT.zh : TEXT.en
+    })()
+
+    /**
+     * Translate one key, falling back to the key itself.
+     * @param {string} key - dictionary key.
+     * @returns {string} the text.
+     */
+    function t(key) {
+      return DICT[key] === undefined ? key : DICT[key]
+    }
+
+    /* ------------------------------------------------------------------ API */
+
+    /**
+     * Read the whole board.
+     * @returns {Promise<Record<string, any>>} the snapshot payload.
+     */
+    async function apiLoad() {
+      const response = await fetch(API, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+      const body = await response.json().catch(() => ({ ok: false, error: `HTTP ${response.status}` }))
+      if (!response.ok || body.ok !== true) throw new Error(body.error || `HTTP ${response.status}`)
+      return body
+    }
+
+    /**
+     * Apply one board operation.
+     * @param {Record<string, any>} operation - `{ op, ...fields }`.
+     * @returns {Promise<Record<string, any>>} the outcome payload.
+     */
+    async function apiOperate(operation) {
+      const response = await fetch(API, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(operation),
+      })
+      const body = await response.json().catch(() => ({ ok: false, error: `HTTP ${response.status}` }))
+      if (!response.ok || body.ok !== true) throw new Error(body.error || `HTTP ${response.status}`)
+      return body
+    }
+
+    /* ---------------------------------------------------------------- store */
+
+    /**
+     * Minimal observable board snapshot.
+     * @returns {Record<string, any>} the store.
+     */
+    function createBoardStore() {
+      let state = {
+        loaded: false,
+        error: null,
+        revision: -1,
+        tasks: [],
+        categories: [],
+        workspaces: [],
+        hasSchedule: true,
+      }
+      const listeners = new Set()
+      return {
+        getSnapshot() { return state },
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        merge(next) {
+          state = { ...state, ...next }
+          for (const listener of [...listeners]) listener()
+        },
+      }
+    }
+
+    const board = createBoardStore()
+    const reminderBus = createReminderBus()
+
+    /**
+     * Reminder queue shared by the poller (producer) and the overlay (consumer).
+     * @returns {Record<string, any>} the bus.
+     */
+    function createReminderBus() {
+      let items = []
+      const listeners = new Set()
+      const publish = () => {
+        items = items.slice()
+        for (const listener of [...listeners]) listener()
+      }
+      return {
+        getSnapshot() { return items },
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        push(item) {
+          items = [...items, { ...item, key: `${item.id}:${item.startAt}` }]
+          publish()
+        },
+        dismiss(key) {
+          items = items.filter(item => item.key !== key)
+          publish()
+        },
+        prune(keys) {
+          const next = items.filter(item => keys.has(item.key))
+          if (next.length === items.length) return
+          items = next
+          publish()
+        },
+      }
+    }
+
+    /* --------------------------------------------------------------- timing */
+
+    const pad2 = value => String(value).padStart(2, '0')
+
+    /**
+     * @param {string} iso - instant.
+     * @returns {Date} the date.
+     */
+    function asDate(iso) { return new Date(iso) }
+
+    /**
+     * Local `YYYY-MM-DDTHH:mm` for a datetime-local input.
+     * @param {string | null | undefined} iso - instant.
+     * @returns {string} the input value.
+     */
+    function toLocalInput(iso) {
+      if (!iso) return ''
+      const date = asDate(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+    }
+
+    /**
+     * @param {string} value - datetime-local value.
+     * @returns {string | null} the ISO instant, or null when empty/invalid.
+     */
+    function fromLocalInput(value) {
+      if (!value) return null
+      const date = new Date(value)
+      return Number.isNaN(date.getTime()) ? null : date.toISOString()
+    }
+
+    /**
+     * @param {Date} date - the day.
+     * @returns {Date} local midnight.
+     */
+    function startOfDay(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()) }
+
+    /**
+     * Deadline after which a pending task reads as expired.
+     * @param {Record<string, any>} task - the task.
+     * @returns {Date} the deadline.
+     */
+    function deadlineOf(task) {
+      if (task.endAt) return asDate(task.endAt)
+      const start = asDate(task.startAt)
+      return new Date(startOfDay(start).getTime() + 86400000 - 1)
+    }
+
+    /**
+     * @param {Record<string, any>} task - the task.
+     * @param {number} now - epoch ms.
+     * @returns {string} the effective status, including the derived expired.
+     */
+    function effectiveStatus(task, now) {
+      if (task.status === 'pending' && deadlineOf(task).getTime() < now) return 'expired'
+      return task.status
+    }
+
+    /**
+     * @param {string | null | undefined} iso - instant.
+     * @param {number} now - epoch ms.
+     * @returns {string} a short label such as `今天 19:30`.
+     */
+    function formatWhen(iso, now) {
+      if (!iso) return ''
+      const date = asDate(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const today = startOfDay(new Date(now))
+      const day = startOfDay(date)
+      const diff = Math.round((day.getTime() - today.getTime()) / 86400000)
+      const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+      if (diff === 0) return `${t('today')} ${time}`
+      if (diff === 1) return `${t('tomorrow')} ${time}`
+      return `${date.getMonth() + 1}/${date.getDate()} ${time}`
+    }
+
+    /**
+     * @param {string | null | undefined} iso - instant.
+     * @returns {string} `HH:mm`.
+     */
+    function formatClock(iso) {
+      if (!iso) return ''
+      const date = asDate(iso)
+      return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+    }
+
+    /* ------------------------------------------------------------- filtering */
+
+    const STATUS_ORDER = ['expired', 'pending', 'running', 'done']
+
+    /**
+     * @param {Record<string, any>} task - the task.
+     * @param {{ status: string, range: string }} view - filter state.
+     * @param {number} now - epoch ms.
+     * @returns {boolean} whether it passes.
+     */
+    function passFilter(task, view, now) {
+      const status = effectiveStatus(task, now)
+      if (view.status === 'open' && status === 'done') return false
+      else if (view.status !== 'open' && view.status !== 'all' && view.status !== status) return false
+
+      if (view.range === 'all') return true
+      const start = asDate(task.startAt)
+      const today = startOfDay(new Date(now))
+      const day = startOfDay(start)
+      if (view.range === 'overdue') return status === 'expired'
+      if (view.range === 'today') return day.getTime() === today.getTime()
+      if (view.range === 'tomorrow') return day.getTime() === today.getTime() + 86400000
+      if (view.range === 'week') {
+        const weekStart = new Date(today.getTime() - ((today.getDay() + 6) % 7) * 86400000)
+        return day.getTime() >= weekStart.getTime() && day.getTime() < weekStart.getTime() + 7 * 86400000
+      }
+      if (view.range === 'month') {
+        return day.getMonth() === today.getMonth() && day.getFullYear() === today.getFullYear()
+      }
+      if (view.range === 'next7') return day.getTime() >= today.getTime() && day.getTime() < today.getTime() + 7 * 86400000
+      if (view.range === 'past7') return day.getTime() < today.getTime() && day.getTime() >= today.getTime() - 7 * 86400000
+      return true
+    }
+
+    /**
+     * Sort with expired first, then unfinished, then done, each by start.
+     * @param {Record<string, any>[]} rows - tasks.
+     * @param {string} sort - sort mode.
+     * @param {number} now - epoch ms.
+     * @returns {Record<string, any>[]} sorted rows.
+     */
+    function sortRows(rows, sort, now) {
+      const copy = rows.slice()
+      copy.sort((a, b) => {
+        if (sort === 'start-desc') return asDate(b.startAt) - asDate(a.startAt)
+        if (sort === 'status') {
+          return STATUS_ORDER.indexOf(effectiveStatus(a, now)) - STATUS_ORDER.indexOf(effectiveStatus(b, now))
+        }
+        const expiredA = effectiveStatus(a, now) === 'expired'
+        const expiredB = effectiveStatus(b, now) === 'expired'
+        if (expiredA !== expiredB) return expiredA ? -1 : 1
+        const doneA = a.status === 'done'
+        const doneB = b.status === 'done'
+        if (doneA !== doneB) return doneA ? 1 : -1
+        return asDate(a.startAt) - asDate(b.startAt)
+      })
+      return copy
+    }
+
+    /**
+     * Toolbar word for a status filter value.
+     * @param {string} value - filter value.
+     * @returns {string} the label.
+     */
+    function statusFilterWord(value) {
+      if (value === 'pending') return t('statusPending')
+      if (value === 'running') return t('statusRunning')
+      if (value === 'done') return t('statusDone')
+      if (value === 'expired') return t('statusExpired')
+      if (value === 'all') return t('statusAll')
+      return t('statusOpen')
+    }
+
+    /**
+     * Toolbar word for a range filter value.
+     * @param {string} value - filter value.
+     * @returns {string} the label.
+     */
+    function rangeWord(value) {
+      if (value === 'today') return t('rangeToday')
+      if (value === 'tomorrow') return t('rangeTomorrow')
+      if (value === 'week') return t('rangeWeek')
+      if (value === 'month') return t('rangeMonth')
+      if (value === 'next7') return t('rangeNext7')
+      if (value === 'past7') return t('rangePast7')
+      if (value === 'overdue') return t('rangeOverdue')
+      return t('rangeAll')
+    }
+
+    /**
+     * Toolbar word for a sort value.
+     * @param {string} value - sort value.
+     * @returns {string} the label.
+     */
+    function sortWord(value) {
+      if (value === 'start-desc') return t('sortStartDesc')
+      if (value === 'status') return t('sortStatus')
+      return t('sortStartAsc')
+    }
+
+    /* ------------------------------------------------------------- persistence */
+
+    const STORE_COLUMNS = 'baton.columns'
+    const STORE_SUMMARY = 'baton.showSummary'
+
+    const COLUMN_DEFS = [
+      { key: 'task', label: 'colTask', fixed: true, flex: 'task' },
+      { key: 'category', label: 'colCategory', flex: 'cat' },
+      { key: 'start', label: 'colStart', flex: 'time' },
+      { key: 'end', label: 'colEnd', flex: 'time' },
+      { key: 'status', label: 'colStatus', flex: 'status' },
+      { key: 'mode', label: 'colMode', flex: 'mode' },
+      { key: 'workspace', label: 'colWorkspace', flex: 'ws' },
+    ]
+
+    const DEFAULT_COLUMNS = ['task', 'category', 'start', 'end']
+
+    /**
+     * @param {string} key - storage key.
+     * @param {any} fallback - value on absence/failure.
+     * @returns {any} the stored value.
+     */
+    function readLocal(key, fallback) {
+      try {
+        const raw = window.localStorage.getItem(key)
+        return raw === null ? fallback : JSON.parse(raw)
+      } catch {
+        return fallback
+      }
+    }
+
+    /**
+     * @param {string} key - storage key.
+     * @param {any} value - JSON value.
+     */
+    function writeLocal(key, value) {
+      try { window.localStorage.setItem(key, JSON.stringify(value)) } catch { /* private mode */ }
+    }
+
+    /* ------------------------------------------------------------------ style */
+
+    const CSS = `
+.bt-page,.bt-page *{box-sizing:border-box}
+.bt-page{display:flex;flex-direction:column;flex:1 1 auto;align-self:stretch;min-height:0;overflow:hidden;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);font-size:13px;line-height:1.5}
+.bt-main{display:flex;flex:1 1 auto;min-height:0}
+.bt-scroll{flex:1 1 auto;min-width:0;min-height:0;overflow:auto;scrollbar-gutter:stable}
+.bt-inner{max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px) 64px}
+.bt-head{display:flex;align-items:center;gap:10px;padding:28px 0 12px}
+[data-platform=darwin] .bt-head{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
+.bt-head h1{margin:0;font-size:20px;font-weight:500;line-height:28px}
+.bt-count{color:var(--dsw-alias-label-tertiary);font-size:12px}
+.bt-grow{flex:1}
+.bt-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:10px}
+.bt-btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.bt-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.bt-btn.on{border-color:var(--dsw-alias-border-selected,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary)}
+.bt-btn.primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
+.bt-btn.primary:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-on-color,#fff)}
+.bt-btn.danger{color:var(--dsw-alias-state-error-primary,#e5564b);border-color:var(--dsw-alias-border-l2)}
+.bt-btn:disabled{opacity:.5;cursor:default}
+.bt-vsep{width:1px;height:18px;background:var(--dsw-alias-border-l1);margin:0 4px}
+.bt-list{border-top:1px solid var(--dsw-alias-border-l1)}
+.bt-headrow{display:flex;align-items:center;height:30px;color:var(--dsw-alias-label-tertiary);font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:0 8px}
+.bt-row{display:flex;align-items:center;min-height:44px;padding:4px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);border-radius:8px;cursor:default}
+.bt-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.bt-row.sel{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}
+.bt-gutter{width:26px;flex:0 0 26px;display:flex;align-items:center;justify-content:center}
+.bt-dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-idle-primary,#6f7a8d)}
+.bt-dot.running{background:var(--dsw-alias-brand-primary,#4d6bfe);box-shadow:0 0 0 3px rgba(77,107,254,.18)}
+.bt-dot.done{background:var(--dsw-alias-state-done-primary,#3aa76d)}
+.bt-dot.expired{background:var(--dsw-alias-state-error-primary,#e5564b)}
+.bt-cell{padding-right:10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary);font-size:12px;box-sizing:border-box}
+.bt-cell.task{flex:1 1 220px;min-width:120px;color:var(--dsw-alias-label-primary);font-size:13px;display:flex;flex-direction:column;gap:1px;justify-content:center}
+.bt-cell.cat{flex:0 0 132px}
+.bt-cell.time{flex:0 0 150px}
+.bt-cell.status{flex:0 0 96px}
+.bt-cell.mode{flex:0 0 96px}
+.bt-cell.ws{flex:0 0 132px}
+.bt-cell .bt-tt{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}
+.bt-cell .bt-sub{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary);font-size:11px}
+.bt-row.done .bt-cell .bt-tt{color:var(--dsw-alias-label-tertiary)}
+.bt-row.done .bt-cell{color:var(--dsw-alias-label-tertiary)}
+.bt-ed{border-radius:5px;padding:2px 4px;margin:-2px -4px;cursor:text;overflow:hidden;text-overflow:ellipsis}
+.bt-ed:hover{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l2)}
+.bt-ed input{width:100%;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);border-radius:5px;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;padding:1px 4px;outline:none}
+.bt-empty{color:var(--dsw-alias-label-tertiary);text-align:center;padding:64px 20px;font-size:12px;line-height:1.9}
+.bt-swatch{width:8px;height:8px;border-radius:2px;flex:0 0 8px;display:inline-block;vertical-align:middle;margin-right:6px}
+.bt-pill{display:inline-block;padding:1px 7px;border-radius:20px;font-size:11px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
+.bt-pill.auto{border-color:var(--dsw-alias-state-done-primary,#3aa76d);color:var(--dsw-alias-state-done-primary,#3aa76d)}
+.bt-warn{display:inline-block;font-size:10.5px;color:var(--dsw-alias-state-warn-primary,#d9a40b);border:1px solid currentColor;border-radius:20px;padding:0 6px;line-height:16px}
+.bt-detail{width:340px;flex:0 0 340px;border-left:1px solid var(--dsw-alias-border-l1);overflow:auto;background:var(--dsw-alias-bg-base)}
+[data-platform=darwin] .bt-detail{padding-top:var(--dsh-frame-top-clearance,0px)}
+.bt-detail-inner{padding:18px 18px 48px}
+.bt-dhead{display:flex;align-items:flex-start;gap:8px}
+.bt-dhead h2{margin:0;font-size:15px;font-weight:600;line-height:1.4;flex:1;overflow-wrap:anywhere}
+.bt-x{width:24px;height:24px;flex:0 0 24px;border-radius:6px;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;font-size:13px}
+.bt-x:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.bt-state{display:flex;align-items:center;gap:7px;margin:8px 0 14px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.bt-hint{color:var(--dsw-alias-label-tertiary);font-size:11px;margin:12px 0 6px}
+.bt-prompt{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 11px;font-size:12.5px;line-height:1.65;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere}
+.bt-kv{display:grid;grid-template-columns:64px 1fr;gap:8px 10px;font-size:12px;margin:16px 0 20px}
+.bt-kv dt{color:var(--dsw-alias-label-tertiary);margin:0}
+.bt-kv dd{margin:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.bt-actions{display:flex;gap:7px}
+.bt-actions .bt-btn{flex:1;justify-content:center;height:30px}
+.bt-pop{position:fixed;z-index:80;min-width:190px;max-height:62vh;overflow:auto;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.35)}
+.bt-pop-h{padding:6px 8px 4px;font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+.bt-pop-i{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;font-size:12.5px;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.bt-pop-i:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.bt-pop-i.on{color:var(--dsw-alias-label-primary)}
+.bt-pop-i .ck{margin-left:auto;color:var(--dsw-alias-brand-primary);font-size:11px}
+.bt-pop-check{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;font-size:12.5px;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.bt-pop-check:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.bt-pop-check input{accent-color:var(--dsw-alias-brand-primary)}
+.bt-pop-fields{padding:6px 8px 8px;display:grid;gap:8px;min-width:224px}
+.bt-pop-row{display:flex;gap:6px}
+.bt-pop-row .bt-btn{flex:1;justify-content:center}
+.bt-catrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;min-width:250px}
+.bt-catrow:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.bt-catrow input[type=color]{width:20px;height:20px;border:0;background:none;padding:0;cursor:pointer;flex:0 0 20px}
+.bt-catrow input[type=text]{flex:1;min-width:0;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);border-radius:5px;padding:3px 6px;font:inherit;font-size:12px}
+.bt-catrow .bt-del{width:20px;height:20px;flex:0 0 20px;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.bt-catrow .bt-del:hover{background:var(--dsw-alias-interactive-bg-hover-danger,#3a2222);color:var(--dsw-alias-state-error-primary,#f2aaa4)}
+.bt-mask{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-mask-2,rgba(0,0,0,.42))}
+.bt-dialog{width:min(520px,92vw);max-height:86vh;overflow:auto;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:14px;padding:18px 20px 16px;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+.bt-dialog h2{margin:0 0 14px;font-size:15px;font-weight:600}
+.bt-field{display:grid;gap:6px;margin-bottom:12px}
+.bt-field > label{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.bt-input{height:32px;width:100%;box-sizing:border-box;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:0 10px;font:inherit;font-size:13px}
+textarea.bt-input{height:auto;min-height:78px;padding:8px 10px;line-height:1.6;resize:vertical}
+select.bt-input{height:32px}
+.bt-input:focus{outline:none;border-color:var(--dsw-alias-brand-primary,#4d6bfe)}
+.bt-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bt-modeopt{display:flex;gap:8px}
+.bt-modeopt button{flex:1;text-align:left;padding:8px 10px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font:inherit}
+.bt-modeopt button.on{border-color:var(--dsw-alias-brand-primary,#4d6bfe);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.bt-modeopt b{display:block;font-weight:500;font-size:12.5px;margin-bottom:2px}
+.bt-modeopt span{font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:1.5}
+.bt-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.bt-dialog-actions .bt-btn{height:30px;padding:0 14px}
+.bt-banner{position:fixed;left:50%;transform:translateX(-50%);top:14px;z-index:96;max-width:min(560px,92vw);background:var(--dsw-alias-toast-bg);color:var(--dsw-alias-toast-label);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:9px 13px;font-size:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.bt-reminder{position:fixed;right:16px;bottom:16px;z-index:95;width:308px;background:var(--dsw-alias-toast-bg);color:var(--dsw-alias-toast-label);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;padding:12px 14px;box-shadow:0 18px 44px rgba(0,0,0,.4)}
+.bt-reminder .bt-r1{font-size:13px;margin-bottom:2px}
+.bt-reminder .bt-r2{font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:10px}
+.bt-reminder .bt-acts{display:flex;gap:7px}
+.bt-reminder .bt-acts button{flex:1;height:27px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-toast-label,inherit);font:inherit;font-size:12px;cursor:pointer}
+.bt-reminder .bt-acts button.main{background:var(--dsw-alias-toast-action,var(--dsw-alias-button-primary-fill));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
+.bt-loading{color:var(--dsw-alias-label-tertiary);font-size:12px;padding:40px 0;text-align:center}
+`
+
+    /* ------------------------------------------------------------ components */
+
+    /**
+     * Generic anchored popover.
+     * @param {{ anchor: { left: number, bottom: number, top: number, right: number } | null, onClose: () => void, children: any, width?: number }} props - props.
+     * @returns {any} element.
+     */
+    function Popover(props) {
+      const { anchor, onClose, children, width } = props
+      const box = useRef(null)
+      const [pos, setPos] = useState(null)
+      useEffect(() => {
+        if (!anchor) return undefined
+        const node = box.current
+        const height = node ? node.offsetHeight : 240
+        const w = width || (node ? node.offsetWidth : 220)
+        let left = anchor.left
+        left = Math.max(8, Math.min(left, window.innerWidth - w - 8))
+        let top = anchor.bottom + 6
+        if (top + height > window.innerHeight - 8) top = Math.max(8, anchor.top - height - 6)
+        setPos({ left, top })
+        return undefined
+      }, [anchor, width])
+      useEffect(() => {
+        const onDown = event => {
+          if (box.current && box.current.contains(event.target)) return
+          onClose()
+        }
+        const onKey = event => { if (event.key === 'Escape') onClose() }
+        document.addEventListener('pointerdown', onDown, true)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('pointerdown', onDown, true)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [onClose])
+      return h('div', {
+        ref: box,
+        className: 'bt-pop',
+        style: pos ? { left: `${pos.left}px`, top: `${pos.top}px`, width: width ? `${width}px` : undefined } : { left: '-9999px', top: '-9999px' },
+      }, children)
+    }
+
+    /**
+     * One dialog shell: mask, Escape handling, focus containment is the host's
+     * problem, so this only closes on Escape and on the mask.
+     * @param {{ title: string, onClose: () => void, children: any, actions: any }} props - props.
+     * @returns {any} element.
+     */
+    function Dialog(props) {
+      useEffect(() => {
+        const onKey = event => { if (event.key === 'Escape') props.onClose() }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [props.onClose])
+      return h('div', {
+        className: 'bt-mask',
+        onPointerDown: event => { if (event.target === event.currentTarget) props.onClose() },
+      }, h('div', { className: 'bt-dialog', role: 'dialog', 'aria-modal': 'true' },
+        h('h2', null, props.title),
+        props.children,
+        h('div', { className: 'bt-dialog-actions' }, props.actions)))
+    }
+
+    /**
+     * Surface one task's derived warnings.
+     * @param {{ task: Record<string, any> }} props - props.
+     * @returns {any} element or null.
+     */
+    function RepairBadge(props) {
+      const flags = props.task.repair || []
+      if (flags.length === 0) return null
+      const label = flags.includes('schedule-past')
+        ? t('warningPast')
+        : flags.includes('schedule-missing')
+          ? t('warningMissing')
+          : flags.includes('schedule-delete-failed')
+            ? t('warningDeleteFailed')
+            : t('warningSchedule')
+      return h('span', { className: 'bt-warn', title: flags.join(', ') }, label)
+    }
+
+    /**
+     * Workspace picker contents, including on-the-spot registration.
+     * @param {{ workspaces: any[], onPick: (value: string | null) => void, onClose: () => void }} props - props.
+     * @returns {any} element.
+     */
+    function WorkspacePicker(props) {
+      const [path, setPath] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const submit = async () => {
+        if (path.trim().length === 0) return
+        setBusy(true)
+        setError(null)
+        try {
+          const result = await apiOperate({ op: 'workspace.create', path: path.trim() })
+          board.merge({
+            revision: result.revision,
+            tasks: result.tasks,
+            categories: result.categories,
+            workspaces: result.workspaces,
+            loaded: true,
+          })
+          const created = result.workspace
+          props.onPick(created ? created.id : null)
+          props.onClose()
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('div', null,
+        h('div', { className: 'bt-pop-h' }, t('pickWorkspace')),
+        h('div', {
+          className: 'bt-pop-i' + (props.current === null ? ' on' : ''),
+          onClick: () => { props.onPick(null); props.onClose() },
+        }, t('none'), props.current === null ? h('span', { className: 'ck' }, '✓') : null),
+        props.workspaces.map(row => h('div', {
+          key: row.id,
+          className: 'bt-pop-i' + (props.current === row.id ? ' on' : ''),
+          title: row.path,
+          onClick: () => { props.onPick(row.id); props.onClose() },
+        },
+        row.title,
+        props.current === row.id ? h('span', { className: 'ck' }, '✓') : null)),
+        h('div', { className: 'bt-pop-h' }, t('createWorkspace')),
+        h('div', { className: 'bt-pop-fields' },
+          error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '11.5px' } }, error) : null,
+          h('input', {
+            className: 'bt-input',
+            placeholder: t('workspacePathPlaceholder'),
+            value: path,
+            onChange: event => setPath(event.target.value),
+            onKeyDown: event => { if (event.key === 'Enter') void submit() },
+          }),
+          h('div', { className: 'bt-pop-row' },
+            h('button', { className: 'bt-btn', disabled: busy, onClick: () => { void submit() } }, t('createWorkspaceAction')))))
+    }
+
+    /**
+     * Create-task dialog.
+     * @param {{ categories: any[], workspaces: any[], onClose: () => void, onCreated: () => void }} props - props.
+     * @returns {any} element.
+     */
+    function CreateDialog(props) {
+      const defaultStart = (() => {
+        const date = new Date(Date.now() + 3600000)
+        date.setMinutes(Math.ceil(date.getMinutes() / 5) * 5, 0, 0)
+        return toLocalInput(date.toISOString())
+      })()
+      const [title, setTitle] = useState('')
+      const [start, setStart] = useState(defaultStart)
+      const [end, setEnd] = useState('')
+      const [prompt, setPrompt] = useState('')
+      const [mode, setMode] = useState('notify')
+      const [categoryId, setCategoryId] = useState('uncat')
+      const [workspaceId, setWorkspaceId] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const submit = async () => {
+        if (title.trim().length === 0) { setError(t('newTitle')); return }
+        const startIso = fromLocalInput(start)
+        if (startIso === null) { setError(t('newStart')); return }
+        setBusy(true)
+        setError(null)
+        try {
+          const result = await apiOperate({
+            op: 'task.create',
+            title: title.trim(),
+            prompt,
+            startAt: startIso,
+            endAt: end === '' ? null : fromLocalInput(end),
+            execMode: mode,
+            categoryId,
+            workspaceId: workspaceId === '' ? null : workspaceId,
+          })
+          board.merge({
+            revision: result.revision,
+            tasks: result.tasks,
+            categories: result.categories,
+            workspaces: result.workspaces,
+            loaded: true,
+          })
+          props.onCreated(result.notes || [])
+          props.onClose()
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(Dialog, {
+        title: t('newTask'),
+        onClose: props.onClose,
+        actions: [
+          h('button', { key: 'c', className: 'bt-btn', onClick: props.onClose }, t('cancel')),
+          h('button', { key: 's', className: 'bt-btn primary', disabled: busy, onClick: () => { void submit() } }, t('create')),
+        ],
+      },
+      h('div', { className: 'bt-field' },
+        h('label', null, t('newTitle')),
+        h('input', {
+          className: 'bt-input', autoFocus: true, value: title,
+          placeholder: t('newTitlePlaceholder'),
+          onChange: event => setTitle(event.target.value),
+        })),
+      h('div', { className: 'bt-row2' },
+        h('div', { className: 'bt-field' },
+          h('label', null, t('newStart')),
+          h('input', { className: 'bt-input', type: 'datetime-local', value: start, onChange: event => setStart(event.target.value) })),
+        h('div', { className: 'bt-field' },
+          h('label', null, t('newEnd')),
+          h('input', { className: 'bt-input', type: 'datetime-local', value: end, onChange: event => setEnd(event.target.value) }))),
+      h('div', { className: 'bt-row2' },
+        h('div', { className: 'bt-field' },
+          h('label', null, t('newCategory')),
+          h('select', {
+            className: 'bt-input', value: categoryId,
+            onChange: event => setCategoryId(event.target.value),
+          }, props.categories.map(row => h('option', { key: row.id, value: row.id }, row.name)))),
+        h('div', { className: 'bt-field' },
+          h('label', null, t('newWorkspace')),
+          h('select', {
+            className: 'bt-input', value: workspaceId,
+            onChange: event => setWorkspaceId(event.target.value),
+          },
+          h('option', { value: '' }, t('none')),
+          props.workspaces.map(row => h('option', { key: row.id, value: row.id }, row.title))))),
+        h('div', { className: 'bt-field' },
+          h('label', null, t('newMode')),
+          h('div', { className: 'bt-modeopt' },
+            h('button', { className: mode === 'notify' ? 'on' : '', onClick: () => setMode('notify') },
+              h('b', null, t('modeNotify')), h('span', null, t('newModeNotifyHint'))),
+            h('button', { className: mode === 'auto' ? 'on' : '', onClick: () => setMode('auto') },
+              h('b', null, t('modeAuto')), h('span', null, t('newModeAutoHint')))),
+          mode === 'auto' && workspaceId === ''
+            ? h('div', { className: 'bt-hint', style: { margin: 0 } }, t('autoNoWorkspace'))
+            : null),
+      h('div', { className: 'bt-field' },
+        h('label', null, t('newContent')),
+        h('textarea', {
+          className: 'bt-input', value: prompt, placeholder: t('newContentPlaceholder'),
+          onChange: event => setPrompt(event.target.value),
+        })),
+      error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, error) : null)
+    }
+
+    /**
+     * The board page.
+     * @returns {any} element.
+     */
+    function Board() {
+      const snapshot = useSyncStore(board.subscribe, board.getSnapshot, board.getSnapshot)
+      const [now, setNow] = useState(() => Date.now())
+      const [view, setView] = useState({ status: 'open', range: 'all' })
+      const [sort, setSort] = useState('start-asc')
+      const [selectedId, setSelectedId] = useState(null)
+      const [columns, setColumns] = useState(() => {
+        const stored = readLocal(STORE_COLUMNS, null)
+        return Array.isArray(stored) && stored.length > 0 ? stored : DEFAULT_COLUMNS
+      })
+      const [showSummary, setShowSummary] = useState(() => readLocal(STORE_SUMMARY, true) !== false)
+      const [popover, setPopover] = useState(null)
+      const [dialog, setDialog] = useState(null)
+      const [editing, setEditing] = useState(null)
+      const [banner, setBanner] = useState(null)
+      const [busy, setBusy] = useState(false)
+
+      useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 20000)
+        return () => clearInterval(timer)
+      }, [])
+
+      useEffect(() => {
+        if (banner === null) return undefined
+        const timer = setTimeout(() => setBanner(null), 6000)
+        return () => clearTimeout(timer)
+      }, [banner])
+
+      const fail = useCallback(message => { setBanner(message) }, [])
+
+      const operate = useCallback(async operation => {
+        setBusy(true)
+        try {
+          const result = await apiOperate(operation)
+          board.merge({
+            revision: result.revision,
+            tasks: result.tasks,
+            categories: result.categories,
+            workspaces: result.workspaces,
+            loaded: true,
+            error: null,
+          })
+          if (Array.isArray(result.notes) && result.notes.length > 0) setBanner(result.notes.join(' '))
+          return result
+        } catch (failure) {
+          fail(failure instanceof Error ? failure.message : String(failure))
+          return null
+        } finally {
+          setBusy(false)
+        }
+      }, [fail])
+
+      const tasks = snapshot.tasks
+      const categories = snapshot.categories
+      const workspaces = snapshot.workspaces
+      const categoryOf = useCallback(id => {
+        return categories.find(row => row.id === id) || { id: 'uncat', name: t('detailNoCategory'), color: '#6f7a8d' }
+      }, [categories])
+
+      const rows = sortRows(tasks.filter(task => passFilter(task, view, now)), sort, now)
+      const selected = selectedId === null ? null : tasks.find(task => task.id === selectedId) || null
+
+      const visibleColumns = COLUMN_DEFS.filter(column => column.fixed || columns.includes(column.key))
+
+      const openPopover = useCallback((kind, event, taskId) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        setPopover({ kind, taskId, anchor: { left: rect.left, top: rect.top, bottom: rect.bottom, right: rect.right } })
+      }, [])
+
+      const closePopover = useCallback(() => setPopover(null), [])
+
+      const setColumn = useCallback((key, visible) => {
+        setColumns(current => {
+          const next = visible ? [...new Set([...current, key])] : current.filter(item => item !== key)
+          writeLocal(STORE_COLUMNS, next)
+          return next
+        })
+      }, [])
+
+      const toggleSummary = useCallback(value => {
+        setShowSummary(value)
+        writeLocal(STORE_SUMMARY, value)
+      }, [])
+
+      const commitTitle = useCallback(async (task, value) => {
+        setEditing(null)
+        const title = value.trim()
+        if (title.length === 0 || title === task.title) return
+        await operate({ op: 'task.update', id: task.id, patch: { title } })
+      }, [operate])
+
+      const setTime = useCallback(async (task, field, value) => {
+        closePopover()
+        const iso = fromLocalInput(value)
+        if (iso === null) return
+        await operate({
+          op: 'task.update',
+          id: task.id,
+          patch: field === 'start' ? { startAt: iso } : { endAt: iso },
+        })
+      }, [closePopover, operate])
+
+      const clearEnd = useCallback(async task => {
+        closePopover()
+        await operate({ op: 'task.update', id: task.id, patch: { endAt: null } })
+      }, [closePopover, operate])
+
+      const setStatus = useCallback(async (task, status) => {
+        closePopover()
+        await operate({ op: 'task.status', id: task.id, status })
+      }, [closePopover, operate])
+
+      const setMode = useCallback(async (task, mode) => {
+        closePopover()
+        await operate({ op: 'task.update', id: task.id, patch: { execMode: mode } })
+      }, [closePopover, operate])
+
+      const setCategory = useCallback(async (task, categoryId) => {
+        closePopover()
+        await operate({ op: 'task.update', id: task.id, patch: { categoryId } })
+      }, [closePopover, operate])
+
+      const setWorkspace = useCallback(async (task, workspaceId) => {
+        closePopover()
+        await operate({ op: 'task.update', id: task.id, patch: { workspaceId } })
+      }, [closePopover, operate])
+
+      const cellText = (task, key) => {
+        const category = categoryOf(task.categoryId)
+        switch (key) {
+          case 'category':
+            return h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('category', event, task.id),
+            }, h('span', { className: 'bt-swatch', style: { background: category.color } }), category.name)
+          case 'start':
+            return h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('start', event, task.id),
+            }, formatWhen(task.startAt, now))
+          case 'end':
+            return h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('end', event, task.id),
+            }, task.endAt ? formatWhen(task.endAt, now) : '—')
+          case 'status':
+            return h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('status', event, task.id),
+            }, statusWord(effectiveStatus(task, now)))
+          case 'mode':
+            return h('span', {
+              className: 'bt-ed bt-pill ' + task.execMode,
+              onClick: event => openPopover('mode', event, task.id),
+            }, task.execMode === 'auto' ? t('modeAuto') : t('modeNotify'))
+          case 'workspace': {
+            const workspace = workspaces.find(row => row.id === task.workspaceId)
+            return h('span', {
+              className: 'bt-ed',
+              title: workspace ? workspace.path : '',
+              onClick: event => openPopover('workspace', event, task.id),
+            }, workspace ? workspace.title : '—')
+          }
+          default:
+            return null
+        }
+      }
+
+      const statusWord = value => {
+        if (value === 'pending') return t('statusPending')
+        if (value === 'running') return t('statusRunning')
+        if (value === 'done') return t('statusDone')
+        if (value === 'expired') return t('statusExpired')
+        return value
+      }
+
+      const popoverTask = popover === null ? null : tasks.find(task => task.id === popover.taskId) || null
+
+      return h('div', { className: 'bt-page' },
+        h('div', { className: 'bt-main' },
+          h('div', { className: 'bt-scroll' },
+            h('div', { className: 'bt-inner' },
+              h('div', { className: 'bt-head' },
+                h('h1', null, t('title')),
+                h('span', { className: 'bt-count' }, snapshot.loaded ? `${rows.length} / ${tasks.length}` : t('loading')),
+                h('span', { className: 'bt-grow' }),
+                h('button', {
+                  className: 'bt-btn primary',
+                  onClick: () => setDialog({ kind: 'create' }),
+                }, t('newTask'))),
+              h('div', { className: 'bt-toolbar' },
+                h('button', {
+                  className: 'bt-btn' + (view.status === 'open' ? '' : ' on'),
+                  onClick: event => openPopover('filterStatus', event),
+                }, `${t('filterStatus')} · ${statusFilterWord(view.status)}`),
+                h('button', {
+                  className: 'bt-btn' + (view.range === 'all' ? '' : ' on'),
+                  onClick: event => openPopover('filterRange', event),
+                }, `${t('filterRange')} · ${rangeWord(view.range)}`),
+                h('button', {
+                  className: 'bt-btn' + (sort === 'start-asc' ? '' : ' on'),
+                  onClick: event => openPopover('sort', event),
+                }, `${t('sort')} · ${sortWord(sort)}`),
+                h('span', { className: 'bt-vsep' }),
+                h('button', { className: 'bt-btn', onClick: event => openPopover('columns', event) }, `${t('columns')} ▾`),
+                h('button', { className: 'bt-btn', onClick: event => openPopover('categories', event) }, `${t('categories')} ▾`),
+                h('span', { className: 'bt-grow' }),
+                typeof Notification !== 'undefined' && Notification.permission !== 'granted'
+                  ? h('button', {
+                    className: 'bt-btn',
+                    onClick: () => { void Notification.requestPermission().then(permission => { if (permission !== 'granted') fail(t('notifyDenied')) }) },
+                  }, t('askNotify'))
+                  : null),
+              snapshot.error !== null
+                ? h('div', { className: 'bt-empty' }, snapshot.error, h('div', null, h('button', { className: 'bt-btn', onClick: () => { void apiLoad().then(payload => board.merge({ ...payload, loaded: true, error: null })).catch(failure => board.merge({ error: String(failure.message || failure) })) } }, t('retry'))))
+                : rows.length === 0
+                  ? h('div', { className: 'bt-empty' }, snapshot.loaded ? t('empty') : t('loading'), snapshot.loaded ? h('div', null, t('emptyHint')) : null)
+                  : h('div', { className: 'bt-list' },
+                    h('div', { className: 'bt-headrow' },
+                      h('div', { className: 'bt-gutter' }),
+                      visibleColumns.map(column => h('div', {
+                        key: column.key,
+                        className: 'bt-cell ' + column.flex,
+                      }, t(column.label)))),
+                    rows.map(task => {
+                      const status = effectiveStatus(task, now)
+                      return h('div', {
+                        key: task.id,
+                        className: 'bt-row' + (task.status === 'done' ? ' done' : '') + (selectedId === task.id ? ' sel' : ''),
+                        role: 'button',
+                        tabIndex: 0,
+                        'aria-label': task.title,
+                        onClick: event => {
+                          if (event.target.closest('.bt-ed')) return
+                          setSelectedId(task.id)
+                        },
+                        onKeyDown: event => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            setSelectedId(task.id)
+                          }
+                        },
+                      },
+                      h('div', { className: 'bt-gutter' },
+                        h('span', {
+                          className: 'bt-dot ' + status,
+                          title: statusWord(status),
+                          onClick: event => openPopover('status', event, task.id),
+                        })),
+                      visibleColumns.map(column => {
+                        if (column.key === 'task') {
+                          return h('div', { key: 'task', className: 'bt-cell task' },
+                            editing !== null && editing.id === task.id
+                              ? h('input', {
+                                autoFocus: true,
+                                defaultValue: task.title,
+                                onClick: event => event.stopPropagation(),
+                                onKeyDown: event => {
+                                  if (event.key === 'Enter') { void commitTitle(task, event.currentTarget.value) }
+                                  if (event.key === 'Escape') setEditing(null)
+                                },
+                                onBlur: event => { void commitTitle(task, event.currentTarget.value) },
+                              })
+                              : h('span', {
+                                className: 'bt-tt',
+                                onClick: event => { event.stopPropagation(); setEditing({ id: task.id }) },
+                              }, task.title),
+                            showSummary && task.prompt
+                              ? h('span', { className: 'bt-sub', title: task.prompt }, task.prompt)
+                              : null,
+                            (task.repair || []).length > 0 ? h('span', null, h(RepairBadge, { task })) : null)
+                        }
+                        return h('div', {
+                          key: column.key,
+                          className: 'bt-cell ' + column.flex,
+                        }, cellText(task, column.key))
+                      }))
+                    })))),
+          selected === null ? null : h('aside', { className: 'bt-detail' },
+            h('div', { className: 'bt-detail-inner' },
+              h('div', { className: 'bt-dhead' },
+                h('h2', null, selected.title),
+                h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
+              h('div', { className: 'bt-state' },
+                h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) }),
+                statusWord(effectiveStatus(selected, now)),
+                effectiveStatus(selected, now) === 'expired' ? h('span', { className: 'bt-hint' }, '· ' + t('expiredHint')) : null,
+                (selected.repair || []).length > 0 ? h(RepairBadge, { task: selected }) : null),
+              h('div', { className: 'bt-hint' }, t('detailContent')),
+              h('div', { className: 'bt-prompt' }, selected.prompt || t('detailNone')),
+              h('dl', { className: 'bt-kv' },
+                h('dt', null, t('detailStart')),
+                h('dd', null, formatWhen(selected.startAt, now)),
+                h('dt', null, t('detailEnd')),
+                h('dd', null, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset')),
+                h('dt', null, t('detailCategory')),
+                h('dd', null, h('span', { className: 'bt-swatch', style: { background: categoryOf(selected.categoryId).color } }), categoryOf(selected.categoryId).name),
+                h('dt', null, t('detailWorkspace')),
+                h('dd', null, (() => {
+                  const workspace = workspaces.find(row => row.id === selected.workspaceId)
+                  if (workspace !== undefined) return workspace.title
+                  return selected.execMode === 'auto' ? `${t('detailNoWorkspace')} · ${t('autoNoWorkspace')}` : t('detailNoWorkspace')
+                })()),
+                h('dt', null, t('detailMode')),
+                h('dd', null, selected.execMode === 'auto' ? t('modeAuto') : t('modeNotify'))),
+              h('div', { className: 'bt-actions' },
+                selected.status === 'done'
+                  ? null
+                  : h('button', {
+                    className: 'bt-btn',
+                    disabled: busy || selected.status === 'running',
+                    onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'running' }) },
+                  }, t('start')),
+                selected.status === 'done'
+                  ? null
+                  : h('button', {
+                    className: 'bt-btn',
+                    disabled: busy,
+                    onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'done' }) },
+                  }, t('done')),
+                h('button', {
+                  className: 'bt-btn danger',
+                  onClick: () => setDialog({ kind: 'delete', task: selected }),
+                }, t('delete')))))),
+        popover === null ? null : h(Popover, {
+          anchor: popover.anchor,
+          onClose: closePopover,
+          width: popover.kind === 'categories' ? 300
+            : popover.kind === 'workspace' ? 280
+              : popover.kind === 'start' || popover.kind === 'end' ? 260
+                : undefined,
+        }, popoverBody()),
+        banner === null ? null : h('div', { className: 'bt-banner', role: 'status' }, banner),
+        dialog === null || dialog.kind !== 'create' ? null : h(CreateDialog, {
+          categories,
+          workspaces,
+          onClose: () => setDialog(null),
+          onCreated: notes => { if (notes.length > 0) setBanner(notes.join(' ')) },
+        }),
+        dialog === null || dialog.kind !== 'delete' ? null : h(Dialog, {
+          title: t('deleteTitle'),
+          onClose: () => setDialog(null),
+          actions: [
+            h('button', { key: 'c', className: 'bt-btn', onClick: () => setDialog(null) }, t('cancel')),
+            h('button', {
+              key: 'd',
+              className: 'bt-btn danger',
+              disabled: busy,
+              onClick: () => {
+                const task = dialog.task
+                setDialog(null)
+                setSelectedId(null)
+                void operate({ op: 'task.delete', id: task.id })
+              },
+            }, t('delete')),
+          ],
+        }, h('div', { style: { fontSize: '12.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 } },
+          dialog.task.title,
+          h('div', { style: { marginTop: '6px' } }, t('deleteBody')))))
+
+        /**
+         * Content of the currently open popover.
+         * @returns {any} element.
+         */
+        function popoverBody() {
+          if (popover.kind === 'filterStatus') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('filterStatus')),
+              ...[['open', t('statusOpen')], ['pending', t('statusPending')], ['running', t('statusRunning')], ['expired', t('statusExpired')], ['done', t('statusDone')], ['all', t('statusAll')]]
+                .map(([value, label]) => h('div', {
+                  key: value,
+                  className: 'bt-pop-i' + (view.status === value ? ' on' : ''),
+                  onClick: () => { setView(current => ({ ...current, status: value })); closePopover() },
+                }, label, view.status === value ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'filterRange') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('filterRange')),
+              ...[['all', t('rangeAll')], ['today', t('rangeToday')], ['tomorrow', t('rangeTomorrow')], ['week', t('rangeWeek')], ['month', t('rangeMonth')], ['next7', t('rangeNext7')], ['past7', t('rangePast7')], ['overdue', t('rangeOverdue')]]
+                .map(([value, label]) => h('div', {
+                  key: value,
+                  className: 'bt-pop-i' + (view.range === value ? ' on' : ''),
+                  onClick: () => { setView(current => ({ ...current, range: value })); closePopover() },
+                }, label, view.range === value ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'sort') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('sort')),
+              ...[['start-asc', t('sortStartAsc')], ['start-desc', t('sortStartDesc')], ['status', t('sortStatus')]]
+                .map(([value, label]) => h('div', {
+                  key: value,
+                  className: 'bt-pop-i' + (sort === value ? ' on' : ''),
+                  onClick: () => { setSort(value); closePopover() },
+                }, label, sort === value ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'columns') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('columns')),
+              ...COLUMN_DEFS.filter(column => !column.fixed).map(column => h('label', { key: column.key, className: 'bt-pop-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: columns.includes(column.key),
+                  onChange: event => setColumn(column.key, event.target.checked),
+                }),
+                t(column.label))),
+              h('div', { key: 'h2', className: 'bt-pop-h' }, t('colTask')),
+              h('label', { key: 'summary', className: 'bt-pop-check' },
+                h('input', { type: 'checkbox', checked: showSummary, onChange: event => toggleSummary(event.target.checked) }),
+                t('showSummary')),
+            ]
+          }
+          if (popover.kind === 'categories') {
+            return h(CategoryPanel, { categories, closePopover, fail })
+          }
+          const task = popoverTask
+          if (task === null) return null
+          if (popover.kind === 'category') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('detailCategory')),
+              ...categories.map(category => h('div', {
+                key: category.id,
+                className: 'bt-pop-i' + (task.categoryId === category.id ? ' on' : ''),
+                onClick: () => { void setCategory(task, category.id) },
+              },
+              h('span', { className: 'bt-swatch', style: { background: category.color } }),
+              category.name,
+              task.categoryId === category.id ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'status') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('filterStatus')),
+              ...['pending', 'running', 'done'].map(value => h('div', {
+                key: value,
+                className: 'bt-pop-i' + (task.status === value ? ' on' : ''),
+                onClick: () => { void setStatus(task, value) },
+              }, statusWord(value), task.status === value ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'mode') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('detailMode')),
+              ...[['notify', t('modeNotify')], ['auto', t('modeAuto')]].map(([value, label]) => h('div', {
+                key: value,
+                className: 'bt-pop-i' + (task.execMode === value ? ' on' : ''),
+                onClick: () => { void setMode(task, value) },
+              }, label, task.execMode === value ? h('span', { className: 'ck' }, '✓') : null)),
+            ]
+          }
+          if (popover.kind === 'workspace') {
+            return h(WorkspacePicker, {
+              workspaces,
+              current: task.workspaceId,
+              onPick: value => { void setWorkspace(task, value) },
+              onClose: closePopover,
+            })
+          }
+          if (popover.kind === 'start' || popover.kind === 'end') {
+            const isEnd = popover.kind === 'end'
+            return h(TimeEditor, {
+              initial: toLocalInput(isEnd ? task.endAt || task.startAt : task.startAt),
+              isEnd,
+              onCommit: value => { void setTime(task, isEnd ? 'end' : 'start', value) },
+              onClear: isEnd ? () => { void clearEnd(task) } : null,
+              onClose: closePopover,
+            })
+          }
+          return null
+        }
+    }
+
+    /**
+     * Category management panel.
+     * @param {{ categories: any[], closePopover: () => void, fail: (message: string) => void }} props - props.
+     * @returns {any} element.
+     */
+    function CategoryPanel(props) {
+      const [newColor] = useState('#4d6bfe')
+      return [
+        h('div', { key: 'h', className: 'bt-pop-h' }, t('categories')),
+        ...props.categories.map(category => h('div', { key: category.id, className: 'bt-catrow' },
+          h('input', {
+            type: 'color',
+            value: category.color,
+            disabled: category.reserved === true,
+            onChange: event => {
+              apiOperate({ op: 'category.update', id: category.id, color: event.target.value })
+                .then(result => board.merge({ revision: result.revision, tasks: result.tasks, categories: result.categories }))
+                .catch(failure => props.fail(failure.message || String(failure)))
+            },
+          }),
+          h('input', {
+            type: 'text',
+            defaultValue: category.name,
+            disabled: category.reserved === true,
+            onBlur: event => {
+              const name = event.target.value.trim()
+              if (name.length === 0 || name === category.name) return
+              apiOperate({ op: 'category.update', id: category.id, name })
+                .then(result => board.merge({ revision: result.revision, tasks: result.tasks, categories: result.categories }))
+                .catch(failure => props.fail(failure.message || String(failure)))
+            },
+          }),
+          category.reserved === true
+            ? h('span', { className: 'bt-hint', style: { margin: 0 } }, t('reserved'))
+            : h('button', {
+              className: 'bt-del',
+              title: t('delete'),
+              onClick: () => {
+                apiOperate({ op: 'category.delete', id: category.id })
+                  .then(result => board.merge({ revision: result.revision, tasks: result.tasks, categories: result.categories }))
+                  .catch(failure => props.fail(failure.message || String(failure)))
+              },
+            }, '✕'))),
+        h('div', {
+          key: 'add',
+          className: 'bt-pop-i',
+          onClick: () => {
+            apiOperate({ op: 'category.create', name: '新分类', color: newColor })
+              .then(result => board.merge({ revision: result.revision, tasks: result.tasks, categories: result.categories }))
+              .catch(failure => props.fail(failure.message || String(failure)))
+          },
+        }, t('addCategory')),
+      ]
+    }
+
+    /**
+     * Date-time editor popover for one field.
+     * @param {{ initial: string, isEnd: boolean, onCommit: (value: string) => void, onClear: (() => void) | null, onClose: () => void }} props - props.
+     * @returns {any} element.
+     */
+    function TimeEditor(props) {
+      const [value, setValue] = useState(props.initial)
+      return [
+        h('div', { key: 'h', className: 'bt-pop-h' }, props.isEnd ? t('detailEnd') : t('detailStart')),
+        h('div', { key: 'f', className: 'bt-pop-fields' },
+          h('input', {
+            className: 'bt-input',
+            type: 'datetime-local',
+            value,
+            autoFocus: true,
+            onChange: event => setValue(event.target.value),
+            onKeyDown: event => { if (event.key === 'Enter') props.onCommit(value) },
+          }),
+          h('div', { className: 'bt-pop-row' },
+            h('button', { className: 'bt-btn primary', onClick: () => props.onCommit(value) }, t('confirm')),
+            props.onClear === null ? null : h('button', { className: 'bt-btn', onClick: props.onClear }, t('clear')))),
+      ]
+    }
+
+    /**
+     * Sidebar entry icon.
+     * @param {{ size?: number, active?: boolean }} props - slot props.
+     * @returns {any} element.
+     */
+    function SidebarIcon(props) {
+      const size = props.size || 16
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
+        'aria-hidden': true, style: { display: 'block' },
+      },
+      h('rect', { x: 2.2, y: 2.2, width: 11.6, height: 11.6, rx: 3, stroke: 'currentColor', strokeWidth: 1.3 }),
+      h('path', { d: 'M5.2 6.4h5.6M5.2 9h3.4', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
+    }
+
+    /**
+     * Root overlay showing start-time reminders while the page is open.
+     * @returns {any} element or null.
+     */
+    function ReminderLayer() {
+      const items = useSyncStore(reminderBus.subscribe, reminderBus.getSnapshot, reminderBus.getSnapshot)
+      const current = items.length === 0 ? null : items[0]
+      useEffect(() => {
+        if (current === null) return undefined
+        const timer = setTimeout(() => reminderBus.dismiss(current.key), 30000)
+        return () => clearTimeout(timer)
+      }, [current === null ? '' : current.key])
+      if (current === null) return null
+      const item = current
+      return h('div', { className: 'bt-reminder', role: 'status' },
+        h('div', { className: 'bt-r1' }, `${t('reminderTitle')} · ${item.title}`),
+        h('div', { className: 'bt-r2' }, `${formatWhen(item.startAt, Date.now())}${item.endAt ? `–${formatClock(item.endAt)}` : ''}`),
+        h('div', { className: 'bt-acts' },
+          h('button', { className: 'main', onClick: () => { reminderBus.dismiss(item.key); openBoard() } }, t('reminderGo')),
+          h('button', { onClick: () => reminderBus.dismiss(item.key) }, t('reminderOk'))))
+    }
+
+    /** Set by apply() so the overlay can switch the main panel. */
+    let openBoard = () => {}
+
+    /**
+     * Notice one task with the browser, when the page allowed it.
+     * @param {Record<string, any>} task - the task.
+     */
+    function systemNotify(task) {
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+        const when = formatClock(task.startAt)
+        const note = new Notification(`${t('reminderTitle')} · ${task.title}`, {
+          body: `${when}${task.endAt ? `–${formatClock(task.endAt)}` : ''}`,
+          tag: `baton-${task.id}`,
+        })
+        note.onclick = () => {
+          try { window.focus() } catch { /* ignore */ }
+          openBoard()
+          note.close()
+        }
+      } catch { /* notifications are optional */ }
+    }
+
+    /* ------------------------------------------------------------------ apply */
+
+    return {
+      inject: ['slots'],
+
+      /**
+       * Register the panel, its sidebar entry, the reminder overlay, and the
+       * poller that feeds all three.
+       * @param {any} ctx - client plugin context.
+       * @returns {void}
+       */
+      apply(ctx) {
+        openBoard = () => {
+          try {
+            const layout = ctx.get('layout')
+            if (typeof layout?.selectPanel === 'function') layout.selectPanel(PANEL_ID)
+          } catch { /* the panel may not be registered yet */ }
+        }
+
+        ctx.effect(() => {
+          const style = document.createElement('style')
+          style.setAttribute('data-plugin', 'dsh-baton')
+          style.textContent = CSS
+          document.head.append(style)
+          return () => { style.remove() }
+        }, 'baton: styles')
+
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+        }, Board))
+
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 20,
+          label: () => t('panel'),
+        }, SidebarIcon))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'baton-reminder',
+        }, ReminderLayer))
+
+        ctx.effect(() => {
+          let stopped = false
+          let timer = null
+          const notified = new Set()
+
+          const tick = async () => {
+            if (stopped) return
+            try {
+              const payload = await apiLoad()
+              const current = board.getSnapshot()
+              const changed = payload.revision !== current.revision
+                || payload.tasks.length !== current.tasks.length
+                || current.error !== null
+                || !current.loaded
+              if (changed) {
+                board.merge({
+                  loaded: true,
+                  error: null,
+                  revision: payload.revision,
+                  tasks: payload.tasks,
+                  categories: payload.categories,
+                  workspaces: payload.workspaces,
+                  hasSchedule: payload.hasSchedule !== false,
+                })
+              }
+              raiseReminders(payload.tasks, notified)
+              reminderBus.prune(new Set(payload.tasks
+                .filter(task => task.status === 'pending' && task.execMode === 'notify')
+                .map(task => `${task.id}:${task.startAt}`)))
+            } catch (failure) {
+              const current = board.getSnapshot()
+              if (current.error === null) board.merge({ error: failure instanceof Error ? failure.message : String(failure) })
+            }
+            if (stopped) return
+            timer = setTimeout(() => { void tick() }, document.hidden ? POLL_HIDDEN_MS : POLL_VISIBLE_MS)
+          }
+
+          void tick()
+          return () => {
+            stopped = true
+            if (timer !== null) clearTimeout(timer)
+          }
+        }, 'baton: poll')
+      },
+    }
+
+    /**
+     * Push a reminder for every reminder-mode task that just started.
+     * @param {Record<string, any>[]} tasks - all tasks.
+     * @param {Set<string>} notified - keys already raised in this page life.
+     */
+    function raiseReminders(tasks, notified) {
+      const now = Date.now()
+      for (const task of tasks) {
+        if (task.execMode !== 'notify') continue
+        if (task.status !== 'pending') continue
+        const start = asDate(task.startAt).getTime()
+        if (Number.isNaN(start)) continue
+        if (start > now || now - start > REMINDER_WINDOW_MS) continue
+        const key = `${task.id}:${task.startAt}`
+        if (notified.has(key)) continue
+        try {
+          if (window.localStorage.getItem(`baton.notified.${key}`) === '1') { notified.add(key); continue }
+          window.localStorage.setItem(`baton.notified.${key}`, '1')
+        } catch { /* storage may be unavailable; the in-memory set still guards */ }
+        notified.add(key)
+        reminderBus.push({ id: task.id, title: task.title, startAt: task.startAt, endAt: task.endAt })
+        systemNotify(task)
+      }
+    }
+  },
+})

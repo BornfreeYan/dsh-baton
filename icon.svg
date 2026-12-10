@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Baton">
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="#3b4c7a"/>
+  <path d="M19 45 L45 19" stroke="#f2f6ff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M21.8 32.2 L31.7 42.1" stroke="#6f8cff" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M32.3 21.7 L42.2 31.6" stroke="#6f8cff" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="45" cy="19" r="4.2" fill="#ffd166"/>
+</svg>
