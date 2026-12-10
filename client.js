@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
         dragHint: '拖动任务块改时间',
         detailContent: '内容（发给 agent 的指令）',
         detailNone: '（没有填内容）',
+        editHint: '点一下就能改',
         detailStart: '开始',
         detailEnd: '结束',
         detailCategory: '分类',
@@ -120,7 +121,7 @@ window.__ModuleLoader__.load({
         save: '保存',
         create: '建任务',
         clear: '清除',
-        expiredHint: '已过期，仍可点开始',
+        expiredHint: '仍可点开始',
         repair: '待修复',
         newTitle: '任务名',
         newTitlePlaceholder: '一行能看懂',
@@ -233,6 +234,7 @@ window.__ModuleLoader__.load({
         dragHint: 'Drag a block to reschedule',
         detailContent: 'Content (instruction for the agent)',
         detailNone: '(no content)',
+        editHint: 'Click to edit',
         detailStart: 'Start',
         detailEnd: 'End',
         detailCategory: 'Category',
@@ -250,7 +252,7 @@ window.__ModuleLoader__.load({
         save: 'Save',
         create: 'Create',
         clear: 'Clear',
-        expiredHint: 'Expired, you can still start it',
+        expiredHint: 'you can still start it',
         repair: 'Needs repair',
         newTitle: 'Task name',
         newTitlePlaceholder: 'One readable line',
@@ -472,6 +474,15 @@ window.__ModuleLoader__.load({
       if (hasTime(task)) return Date.parse(task.startAt)
       const [year, month, day] = String(task.day).split('-').map(Number)
       return new Date(year, month - 1, day).getTime()
+    }
+
+    /**
+     * Start-of-day key (epoch ms) of a task, timed or day-only.
+     * @param {Record<string, any>} task - the task.
+     * @returns {number} local midnight.
+     */
+    function taskDayKey(task) {
+      return dayKey(taskStartMs(task))
     }
 
     /**
@@ -737,8 +748,8 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 8%, transparent);
   color:var(--dsw-alias-label-primary-bluish, var(--dsw-alias-label-primary));
 }
-.bt-btn.primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
-.bt-btn.primary:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-on-color,#fff)}
+.bt-btn.primary{background:var(--dsw-alias-brand-primary);border-color:transparent;color:var(--dsw-alias-label-primary-inverted)}
+.bt-btn.primary:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-inverted)}
 .bt-btn.danger{color:var(--dsw-alias-state-error-primary,#e5564b);border-color:var(--dsw-alias-border-l2)}
 .bt-btn:disabled{opacity:.5;cursor:default}
 .bt-vsep{width:1px;height:18px;background:var(--dsw-alias-border-l1);margin:0 4px}
@@ -783,6 +794,10 @@ window.__ModuleLoader__.load({
 .bt-detail-inner{padding:18px 18px 48px}
 .bt-dhead{display:flex;align-items:flex-start;gap:8px}
 .bt-dhead h2{margin:0;font-size:15px;font-weight:600;line-height:1.4;flex:1;overflow-wrap:anywhere}
+.bt-ed-h2{cursor:text;border-radius:5px;padding:2px 4px;margin:-2px -4px}
+.bt-ed-h2:hover{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l2)}
+.bt-prompt-edit{min-height:92px;font-size:12.5px;line-height:1.65;resize:vertical}
+.bt-kv .bt-ed{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .bt-x{width:24px;height:24px;flex:0 0 24px;border-radius:6px;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;font-size:13px}
 .bt-x:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .bt-state{display:flex;align-items:center;gap:7px;margin:8px 0 14px;font-size:12px;color:var(--dsw-alias-label-secondary)}
@@ -834,7 +849,7 @@ select.bt-input{height:32px}
 .bt-reminder .bt-r2{font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:10px}
 .bt-reminder .bt-acts{display:flex;gap:7px}
 .bt-reminder .bt-acts button{flex:1;height:27px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-toast-label,inherit);font:inherit;font-size:12px;cursor:pointer}
-.bt-reminder .bt-acts button.main{background:var(--dsw-alias-toast-action,var(--dsw-alias-button-primary-fill));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
+.bt-reminder .bt-acts button.main{background:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 18%, transparent);border-color:transparent;color:var(--dsw-alias-link, #4176e6);font-weight:500}
 .bt-loading{color:var(--dsw-alias-label-tertiary);font-size:12px;padding:40px 0;text-align:center}
 .bt-col{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0}
 .bt-top{width:100%;max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px)}
@@ -1646,6 +1661,7 @@ select.bt-input{height:32px}
       const [popover, setPopover] = useState(null)
       const [dialog, setDialog] = useState(null)
       const [editing, setEditing] = useState(null)
+      const [promptDraft, setPromptDraft] = useState(null)
       const [banner, setBanner] = useState(null)
       const [busy, setBusy] = useState(false)
 
@@ -1653,6 +1669,8 @@ select.bt-input{height:32px}
         const timer = setInterval(() => setNow(Date.now()), 20000)
         return () => clearInterval(timer)
       }, [])
+
+      useEffect(() => { setPromptDraft(null) }, [selectedId])
 
       useEffect(() => { writeLocal(STORE_VIEW, view) }, [view])
       useEffect(() => { writeLocal(STORE_SORT, sort) }, [sort])
@@ -1785,6 +1803,12 @@ select.bt-input{height:32px}
 
       const patchTask = useCallback(async (id, patch) => {
         await operate({ op: 'task.update', id, patch })
+      }, [operate])
+
+      const savePrompt = useCallback(async (task, value) => {
+        setPromptDraft(null)
+        if (value === task.prompt) return
+        await operate({ op: 'task.update', id: task.id, patch: { prompt: value } })
       }, [operate])
 
       const commitTitle = useCallback(async (task, value) => {        setEditing(null)
@@ -2078,7 +2102,23 @@ select.bt-input{height:32px}
       h('div', { className: 'bt-rz', onPointerDown: beginDetailResize, title: t('dragHint') }),
       h('div', { className: 'bt-detail-inner' },
           h('div', { className: 'bt-dhead' },
-            h('h2', null, selected.title),
+            editing !== null && editing.id === selected.id
+              ? h('input', {
+                autoFocus: true,
+                className: 'bt-input',
+                defaultValue: selected.title,
+                style: { height: '28px', flex: 1 },
+                onKeyDown: event => {
+                  if (event.key === 'Enter') { void commitTitle(selected, event.currentTarget.value) }
+                  if (event.key === 'Escape') setEditing(null)
+                },
+                onBlur: event => { void commitTitle(selected, event.currentTarget.value) },
+              })
+              : h('h2', {
+                className: 'bt-ed-h2',
+                title: t('editHint'),
+                onClick: () => setEditing({ id: selected.id }),
+              }, selected.title),
             h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
           h('div', { className: 'bt-state' },
             h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) }),
@@ -2086,22 +2126,46 @@ select.bt-input{height:32px}
             effectiveStatus(selected, now) === 'expired' ? h('span', { className: 'bt-hint' }, '· ' + t('expiredHint')) : null,
             (selected.repair || []).length > 0 ? h(RepairBadge, { task: selected }) : null),
           h('div', { className: 'bt-hint' }, t('detailContent')),
-          h('div', { className: 'bt-prompt' }, selected.prompt || t('detailNone')),
+          h('textarea', {
+            className: 'bt-input bt-prompt-edit',
+            value: promptDraft === null ? selected.prompt : promptDraft,
+            placeholder: t('detailNone'),
+            onChange: event => setPromptDraft(event.target.value),
+            onBlur: event => { void savePrompt(selected, event.target.value) },
+            onKeyDown: event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') event.currentTarget.blur()
+            },
+          }),
           h('dl', { className: 'bt-kv' },
             h('dt', null, t('detailStart')),
-            h('dd', null, taskWhen(selected, now)),
+            h('dd', null, h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('start', event, selected.id),
+            }, taskWhen(selected, now))),
             h('dt', null, t('detailEnd')),
-            h('dd', null, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset')),
+            h('dd', null, h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('end', event, selected.id),
+            }, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset'))),
             h('dt', null, t('detailCategory')),
-            h('dd', null, h('span', { className: 'bt-swatch', style: { background: categoryOf(selected.categoryId).color } }), categoryOf(selected.categoryId).name),
+            h('dd', null, h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('category', event, selected.id),
+            }, h('span', { className: 'bt-swatch', style: { background: categoryOf(selected.categoryId).color } }), categoryOf(selected.categoryId).name)),
             h('dt', null, t('detailWorkspace')),
-            h('dd', null, (() => {
+            h('dd', null, h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('workspace', event, selected.id),
+            }, (() => {
               const workspace = workspaces.find(row => row.id === selected.workspaceId)
               if (workspace !== undefined) return workspace.title
               return selected.execMode === 'auto' ? `${t('detailNoWorkspace')} · ${t('autoNoWorkspace')}` : t('detailNoWorkspace')
-            })()),
+            })())),
             h('dt', null, t('detailMode')),
-            h('dd', null, selected.execMode === 'auto' ? t('modeAuto') : t('modeNotify'))),
+            h('dd', null, h('span', {
+              className: 'bt-ed',
+              onClick: event => openPopover('mode', event, selected.id),
+            }, selected.execMode === 'auto' ? t('modeAuto') : t('modeNotify')))),
           h('div', { className: 'bt-actions' },
             selected.status === 'done'
               ? null
