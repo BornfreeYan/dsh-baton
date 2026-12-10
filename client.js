@@ -1084,6 +1084,14 @@ select.bt-input{height:32px}
       const { tasks, categoryOf, now, onOpen, onChange } = props
       const [offset, setOffset] = useState(0)
       const [drag, setDrag] = useState(null)
+      const rootRef = useRef(null)
+
+      useEffect(() => {
+        const scroller = rootRef.current && rootRef.current.closest('.bt-scroll')
+        if (!scroller) return
+        const anchor = minutesOfDay(now) / 60 * HOUR_H
+        scroller.scrollTop = Math.max(0, anchor - 120)
+      }, [])
 
       const todayStart = dayKey(now)
       const mondayStart = todayStart - ((new Date(todayStart).getDay() + 6) % 7) * DAY_MS + offset * 7 * DAY_MS
@@ -1215,7 +1223,7 @@ select.bt-input{height:32px}
         h('div', { className: 'bt-rh b', onPointerDown: event => beginDrag(event, block.task, 'bottom') }))
       })))
 
-      return h('div', { className: 'bt-cal' },
+      return h('div', { className: 'bt-cal', ref: rootRef },
         nav,
         h('div', { style: { position: 'relative' } },
           head,
