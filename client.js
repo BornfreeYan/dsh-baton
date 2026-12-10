@@ -126,6 +126,20 @@ window.__ModuleLoader__.load({
         newTitlePlaceholder: '一行能看懂',
         newStart: '开始时间',
         newEnd: '结束时间（可留空）',
+        newDay: '哪天做',
+        whenLabel: '什么时候',
+        whenTimed: '排个时刻',
+        whenTimedHint: '到点提醒 / 到点代干',
+        whenDay: '只定日期',
+        whenDayHint: '当天做，没定几点；之后拖到周视图里排',
+        dayNoAuto: '只定日期的任务不能代干：先排个时刻，它才会在那一刻自动跑。',
+        noTime: '未定时间',
+        noTimeShort: '未定',
+        dragToSchedule: '拖到右边的时间格子里排时刻',
+        pickFolder: '选择文件夹…',
+        pickFolderBusy: '正在打开文件夹选择器…',
+        manualPath: '手动输入路径',
+        dayOnlyLabel: '只定日期（当天做，不排时刻）',
         newContent: '内容',
         newContentPlaceholder: '提醒类任务写给自己看；代干类任务写给 agent 的指令。',
         newMode: '执行方式',
@@ -242,6 +256,20 @@ window.__ModuleLoader__.load({
         newTitlePlaceholder: 'One readable line',
         newStart: 'Start time',
         newEnd: 'End time (optional)',
+        newDay: 'Which day',
+        whenLabel: 'When',
+        whenTimed: 'A specific time',
+        whenTimedHint: 'Reminds or runs the agent at that time',
+        whenDay: 'Day only',
+        whenDayHint: 'Do it that day, no time set; drag it into the week grid later',
+        dayNoAuto: 'A day-only task cannot be delegated: give it a time first so it can run then.',
+        noTime: 'no time',
+        noTimeShort: 'No time',
+        dragToSchedule: 'Drag into the time grid to schedule it',
+        pickFolder: 'Choose folder…',
+        pickFolderBusy: 'Opening the folder picker…',
+        manualPath: 'Type a path',
+        dayOnlyLabel: 'Day only (no specific time)',
         newContent: 'Content',
         newContentPlaceholder: 'For reminders write to yourself; for delegated tasks write the instruction.',
         newMode: 'Mode',
@@ -427,14 +455,33 @@ window.__ModuleLoader__.load({
     function startOfDay(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()) }
 
     /**
+     * Whether a task carries a precise instant (rather than only a day).
+     * @param {Record<string, any>} task - the task.
+     * @returns {boolean} true when timed.
+     */
+    function hasTime(task) {
+      return typeof task.startAt === 'string' && task.startAt.length > 0
+    }
+
+    /**
+     * Local-midnight instant of a task, timed or day-only.
+     * @param {Record<string, any>} task - the task.
+     * @returns {number} epoch ms.
+     */
+    function taskStartMs(task) {
+      if (hasTime(task)) return Date.parse(task.startAt)
+      const [year, month, day] = String(task.day).split('-').map(Number)
+      return new Date(year, month - 1, day).getTime()
+    }
+
+    /**
      * Deadline after which a pending task reads as expired.
      * @param {Record<string, any>} task - the task.
      * @returns {Date} the deadline.
      */
     function deadlineOf(task) {
-      if (task.endAt) return asDate(task.endAt)
-      const start = asDate(task.startAt)
-      return new Date(startOfDay(start).getTime() + 86400000 - 1)
+      if (hasTime(task) && task.endAt) return asDate(task.endAt)
+      return new Date(dayKey(taskStartMs(task)) + 86400000 - 1)
     }
 
     /**
@@ -445,6 +492,32 @@ window.__ModuleLoader__.load({
     function effectiveStatus(task, now) {
       if (task.status === 'pending' && deadlineOf(task).getTime() < now) return 'expired'
       return task.status
+    }
+
+    /**
+     * Day label (`今天` / `明天` / `M/D`) for an instant.
+     * @param {number} ms - epoch ms of the day.
+     * @param {number} now - epoch ms.
+     * @returns {string} the label.
+     */
+    function dayLabel(ms, now) {
+      const date = new Date(ms)
+      const today = startOfDay(new Date(now))
+      const diff = Math.round((startOfDay(date).getTime() - today.getTime()) / 86400000)
+      if (diff === 0) return t('today')
+      if (diff === 1) return t('tomorrow')
+      return `${date.getMonth() + 1}/${date.getDate()}`
+    }
+
+    /**
+     * `开始` cell text: a clock when timed, a bare day when not.
+     * @param {Record<string, any>} task - the task.
+     * @param {number} now - epoch ms.
+     * @returns {string} the label.
+     */
+    function taskWhen(task, now) {
+      const ms = taskStartMs(task)
+      return hasTime(task) ? `${dayLabel(ms, now)} ${clockMs(ms)}` : `${dayLabel(ms, now)} · ${t('noTime')}`
     }
 
     /**
@@ -500,7 +573,7 @@ window.__ModuleLoader__.load({
       else if (view.status !== 'open' && view.status !== 'all' && view.status !== status) return false
 
       if (view.range === 'all') return true
-      const start = asDate(task.startAt)
+      const start = new Date(taskStartMs(task))
       const today = startOfDay(new Date(now))
       const day = startOfDay(start)
       if (view.range === 'overdue') return status === 'expired'
@@ -528,7 +601,7 @@ window.__ModuleLoader__.load({
     function sortRows(rows, sort, now) {
       const copy = rows.slice()
       copy.sort((a, b) => {
-        if (sort === 'start-desc') return asDate(b.startAt) - asDate(a.startAt)
+        if (sort === 'start-desc') return taskStartMs(b) - taskStartMs(a)
         if (sort === 'status') {
           return STATUS_ORDER.indexOf(effectiveStatus(a, now)) - STATUS_ORDER.indexOf(effectiveStatus(b, now))
         }
@@ -538,7 +611,7 @@ window.__ModuleLoader__.load({
         const doneA = a.status === 'done'
         const doneB = b.status === 'done'
         if (doneA !== doneB) return doneA ? 1 : -1
-        return asDate(a.startAt) - asDate(b.startAt)
+        return taskStartMs(a) - taskStartMs(b)
       })
       return copy
     }
@@ -793,6 +866,11 @@ select.bt-input{height:32px}
 .bt-wk-hd span{display:block;font-size:14px;color:var(--dsw-alias-label-secondary);margin-top:2px}
 .bt-wk-hd.today span{color:var(--dsw-alias-brand-primary);font-weight:600}
 .bt-wk-hours{position:relative}
+.bt-wk-lane{height:32px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.bt-lane-cell{border-left:1px solid var(--dsw-alias-border-l1);overflow-y:auto;overflow-x:hidden;padding:2px 3px;display:flex;flex-direction:column;gap:2px;min-width:0;scrollbar-width:thin}
+.bt-lane-label{font-size:10px;color:var(--dsw-alias-label-tertiary);display:flex;align-items:center;padding-left:6px}
+.bt-chip{display:flex;align-items:center;gap:4px;font-size:10.5px;line-height:1.4;color:var(--dsw-alias-label-primary);border-left:2px solid var(--dsw-alias-brand-primary);border-radius:4px;padding:1px 5px;cursor:grab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;background:var(--dsw-alias-bg-layer-1)}
+.bt-chip.done{opacity:.45}
 .bt-wk-hour{height:52px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:10px;color:var(--dsw-alias-label-tertiary);padding:2px 6px 0;text-align:right}
 .bt-wk-day{position:relative;border-left:1px solid var(--dsw-alias-border-l1);min-height:100%}
 .bt-wk-day.today{background:var(--dsw-alias-interactive-bg-hover)}
@@ -915,25 +993,41 @@ select.bt-input{height:32px}
     function WorkspacePicker(props) {
       const [path, setPath] = useState('')
       const [busy, setBusy] = useState(false)
+      const [manual, setManual] = useState(false)
       const [error, setError] = useState(null)
-      const submit = async () => {
-        if (path.trim().length === 0) return
+      const adopt = result => {
+        board.merge({
+          revision: result.revision,
+          tasks: result.tasks,
+          categories: result.categories,
+          workspaces: result.workspaces,
+          loaded: true,
+        })
+        const created = result.workspace
+        props.onPick(created ? created.id : null)
+        props.onClose()
+      }
+      const create = async target => {
         setBusy(true)
         setError(null)
         try {
-          const result = await apiOperate({ op: 'workspace.create', path: path.trim() })
-          board.merge({
-            revision: result.revision,
-            tasks: result.tasks,
-            categories: result.categories,
-            workspaces: result.workspaces,
-            loaded: true,
-          })
-          const created = result.workspace
-          props.onPick(created ? created.id : null)
-          props.onClose()
+          adopt(await apiOperate({ op: 'workspace.create', path: target }))
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const pick = async () => {
+        setBusy(true)
+        setError(null)
+        try {
+          const picked = await apiOperate({ op: 'workspace.pick' })
+          if (picked.cancelled === true) return
+          if (picked.path) await create(picked.path)
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+          setManual(true)
         } finally {
           setBusy(false)
         }
@@ -955,15 +1049,22 @@ select.bt-input{height:32px}
         h('div', { className: 'bt-pop-h' }, t('createWorkspace')),
         h('div', { className: 'bt-pop-fields' },
           error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '11.5px' } }, error) : null,
-          h('input', {
-            className: 'bt-input',
-            placeholder: t('workspacePathPlaceholder'),
-            value: path,
-            onChange: event => setPath(event.target.value),
-            onKeyDown: event => { if (event.key === 'Enter') void submit() },
-          }),
           h('div', { className: 'bt-pop-row' },
-            h('button', { className: 'bt-btn', disabled: busy, onClick: () => { void submit() } }, t('createWorkspaceAction')))))
+            h('button', { className: 'bt-btn', disabled: busy, onClick: () => { void pick() } }, busy ? t('pickFolderBusy') : t('pickFolder'))),
+          manual
+            ? h('div', { className: 'bt-pop-row' },
+              h('input', {
+                className: 'bt-input',
+                placeholder: t('workspacePathPlaceholder'),
+                value: path,
+                onChange: event => setPath(event.target.value),
+                onKeyDown: event => { if (event.key === 'Enter' && path.trim()) void create(path.trim()) },
+              }),
+              h('button', { className: 'bt-btn', disabled: busy, onClick: () => { if (path.trim()) void create(path.trim()) } }, t('createWorkspaceAction')))
+            : h('div', {
+              className: 'bt-pop-i',
+              onClick: () => setManual(true),
+            }, t('manualPath'))))
     }
 
     /**
@@ -978,7 +1079,12 @@ select.bt-input{height:32px}
         return toLocalInput(date.toISOString())
       })()
       const [title, setTitle] = useState('')
+      const [timed, setTimed] = useState('timed')
       const [start, setStart] = useState(defaultStart)
+      const [day, setDay] = useState(() => {
+        const date = new Date()
+        return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+      })
       const [end, setEnd] = useState('')
       const [prompt, setPrompt] = useState('')
       const [mode, setMode] = useState('notify')
@@ -988,8 +1094,8 @@ select.bt-input{height:32px}
       const [error, setError] = useState(null)
       const submit = async () => {
         if (title.trim().length === 0) { setError(t('newTitle')); return }
-        const startIso = fromLocalInput(start)
-        if (startIso === null) { setError(t('newStart')); return }
+        const startIso = timed === 'timed' ? fromLocalInput(start) : null
+        if (timed === 'timed' && startIso === null) { setError(t('newStart')); return }
         setBusy(true)
         setError(null)
         try {
@@ -997,9 +1103,8 @@ select.bt-input{height:32px}
             op: 'task.create',
             title: title.trim(),
             prompt,
-            startAt: startIso,
-            endAt: end === '' ? null : fromLocalInput(end),
-            execMode: mode,
+            ...(timed === 'timed' ? { startAt: startIso, endAt: end === '' ? null : fromLocalInput(end) } : { day }),
+            execMode: timed === 'timed' ? mode : 'notify',
             categoryId,
             workspaceId: workspaceId === '' ? null : workspaceId,
           })
@@ -1033,13 +1138,24 @@ select.bt-input{height:32px}
           placeholder: t('newTitlePlaceholder'),
           onChange: event => setTitle(event.target.value),
         })),
-      h('div', { className: 'bt-row2' },
-        h('div', { className: 'bt-field' },
-          h('label', null, t('newStart')),
-          h('input', { className: 'bt-input', type: 'datetime-local', value: start, onChange: event => setStart(event.target.value) })),
-        h('div', { className: 'bt-field' },
-          h('label', null, t('newEnd')),
-          h('input', { className: 'bt-input', type: 'datetime-local', value: end, onChange: event => setEnd(event.target.value) }))),
+      h('div', { className: 'bt-field' },
+        h('label', null, t('whenLabel')),
+        h('div', { className: 'bt-modeopt' },
+          h('button', { className: timed === 'timed' ? 'on' : '', onClick: () => setTimed('timed') },
+            h('b', null, t('whenTimed')), h('span', null, t('whenTimedHint'))),
+          h('button', { className: timed === 'day' ? 'on' : '', onClick: () => setTimed('day') },
+            h('b', null, t('whenDay')), h('span', null, t('whenDayHint'))))),
+      timed === 'timed'
+        ? h('div', { className: 'bt-row2' },
+          h('div', { className: 'bt-field' },
+            h('label', null, t('newStart')),
+            h('input', { className: 'bt-input', type: 'datetime-local', value: start, onChange: event => setStart(event.target.value) })),
+          h('div', { className: 'bt-field' },
+            h('label', null, t('newEnd')),
+            h('input', { className: 'bt-input', type: 'datetime-local', value: end, onChange: event => setEnd(event.target.value) })))
+        : h('div', { className: 'bt-field' },
+          h('label', null, t('newDay')),
+          h('input', { className: 'bt-input', type: 'date', value: day, onChange: event => setDay(event.target.value) })),
       h('div', { className: 'bt-row2' },
         h('div', { className: 'bt-field' },
           h('label', null, t('newCategory')),
@@ -1060,11 +1176,17 @@ select.bt-input{height:32px}
           h('div', { className: 'bt-modeopt' },
             h('button', { className: mode === 'notify' ? 'on' : '', onClick: () => setMode('notify') },
               h('b', null, t('modeNotify')), h('span', null, t('newModeNotifyHint'))),
-            h('button', { className: mode === 'auto' ? 'on' : '', onClick: () => setMode('auto') },
-              h('b', null, t('modeAuto')), h('span', null, t('newModeAutoHint')))),
-          mode === 'auto' && workspaceId === ''
-            ? h('div', { className: 'bt-hint', style: { margin: 0 } }, t('autoNoWorkspace'))
-            : null),
+            h('button', {
+              className: mode === 'auto' && timed === 'timed' ? 'on' : '',
+              onClick: () => { if (timed === 'timed') setMode('auto') },
+              style: timed === 'day' ? { opacity: 0.45, cursor: 'default' } : undefined,
+            },
+            h('b', null, t('modeAuto')), h('span', null, t('newModeAutoHint')))),
+          timed === 'day'
+            ? h('div', { className: 'bt-hint', style: { margin: 0 } }, t('dayNoAuto'))
+            : mode === 'auto' && workspaceId === ''
+              ? h('div', { className: 'bt-hint', style: { margin: 0 } }, t('autoNoWorkspace'))
+              : null),
       h('div', { className: 'bt-field' },
         h('label', null, t('newContent')),
         h('textarea', {
@@ -1114,6 +1236,16 @@ select.bt-input{height:32px}
     }
 
     /**
+     * Local `YYYY-MM-DD` for an instant.
+     * @param {number} ms - epoch ms.
+     * @returns {string} the day key.
+     */
+    function dayString(ms) {
+      const date = new Date(ms)
+      return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+    }
+
+    /**
      * Start-of-day key for an instant.
      * @param {number} ms - epoch ms.
      * @returns {number} local midnight.
@@ -1129,6 +1261,7 @@ select.bt-input{height:32px}
       const { tasks, categoryOf, now, onOpen, onChange } = props
       const [offset, setOffset] = useState(0)
       const [drag, setDrag] = useState(null)
+      const [chipDrag, setChipDrag] = useState(null)
       const rootRef = useRef(null)
 
       useEffect(() => {
@@ -1201,6 +1334,7 @@ select.bt-input{height:32px}
       const blocksOf = dayMs => {
         const list = []
         for (const task of tasks) {
+          if (!hasTime(task) && (drag === null || drag.id !== task.id)) continue
           const own = drag !== null && drag.id === task.id ? drag : null
           const bounds = projectDrag(task, own)
           if (dayKey(bounds.start) !== dayMs) continue
@@ -1210,6 +1344,74 @@ select.bt-input{height:32px}
         }
         return list
       }
+
+      const laneTasks = dayMs => tasks
+        .filter(task => !hasTime(task) && dayKey(taskStartMs(task)) === dayMs)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+
+      /**
+       * Translate a pointer position over the grid into a day and a snapped minute.
+       * @param {number} clientX - pointer x.
+       * @param {number} clientY - pointer y.
+       * @returns {{ dayMs: number, minutes: number } | null} the slot.
+       */
+      const slotAt = (clientX, clientY) => {
+        const under = document.elementFromPoint(clientX, clientY)
+        const column = under && under.closest ? under.closest('[data-day]') : null
+        if (column === null) return null
+        const rect = column.getBoundingClientRect()
+        const raw = ((clientY - rect.top) / HOUR_H) * 60
+        const minutes = Math.max(0, Math.min(24 * 60 - MIN_DROP, Math.round(raw / 5) * 5))
+        return { dayMs: Number(column.getAttribute('data-day')), minutes }
+      }
+
+      const beginChipDrag = (event, task) => {
+        if (event.button !== 0 || task.status === 'done') return
+        event.preventDefault()
+        event.stopPropagation()
+        const startX = event.clientX
+        const startY = event.clientY
+        let moved = false
+        const onMove = moveEvent => {
+          if (!moved && Math.abs(moveEvent.clientY - startY) < 5 && Math.abs(moveEvent.clientX - startX) < 5) return
+          moved = true
+          setChipDrag({
+            title: task.title,
+            x: moveEvent.clientX,
+            y: moveEvent.clientY,
+            color: categoryOf(task.categoryId).color,
+            slot: slotAt(moveEvent.clientX, moveEvent.clientY),
+          })
+        }
+        const onUp = upEvent => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          setChipDrag(null)
+          if (!moved) {
+            onOpen(task.id)
+            return
+          }
+          const slot = slotAt(upEvent.clientX, upEvent.clientY)
+          if (slot === null) return
+          onChange(task.id, { startAt: new Date(slot.dayMs + slot.minutes * 60000).toISOString() })
+        }
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
+      }
+
+      const lane = h('div', { className: 'bt-wk-grid bt-wk-lane' },
+        h('div', { className: 'bt-lane-label' }, t('noTimeShort')),
+        days.map(day => h('div', {
+          key: day,
+          className: 'bt-lane-cell',
+          onPointerDown: event => { if (event.target === event.currentTarget) event.preventDefault() },
+        }, laneTasks(day).map(task => h('div', {
+          key: task.id,
+          className: 'bt-chip' + (task.status === 'done' ? ' done' : ''),
+          style: { borderLeftColor: categoryOf(task.categoryId).color },
+          title: `${task.title} · ${t('dragToSchedule')}`,
+          onPointerDown: event => beginChipDrag(event, task),
+        }, task.title)))))
 
       const nowMinutes = minutesOfDay(now)
       const showNow = todayStart >= mondayStart && todayStart < weekEnd
@@ -1272,12 +1474,19 @@ select.bt-input{height:32px}
         nav,
         h('div', { style: { position: 'relative' } },
           head,
+          lane,
           h('div', { className: 'bt-wk-grid' },
             hours,
             columns),
           showNow
-            ? h('div', { className: 'bt-nowline', style: { top: `${54 + (nowMinutes / 60) * HOUR_H}px` } }, h('span', null))
-            : null))
+            ? h('div', { className: 'bt-nowline', style: { top: `${86 + (nowMinutes / 60) * HOUR_H}px` } }, h('span', null))
+            : null),
+        chipDrag === null ? null : h('div', {
+          className: 'bt-ghost',
+          style: { left: `${chipDrag.x + 12}px`, top: `${chipDrag.y + 8}px`, borderLeftColor: chipDrag.color },
+        }, chipDrag.slot === null
+          ? chipDrag.title
+          : `${chipDrag.title} · ${dayLabel(chipDrag.slot.dayMs, now)} ${clockMs(chipDrag.slot.dayMs + chipDrag.slot.minutes * 60000)}`))
     }
 
     /**
@@ -1320,7 +1529,7 @@ select.bt-input{height:32px}
         const startX = event.clientX
         const startY = event.clientY
         let moved = false
-        const baseDay = dayKey(Date.parse(task.startAt))
+        const baseDay = taskDayKey(task)
 
         const onMove = moveEvent => {
           if (!moved && Math.abs(moveEvent.clientY - startY) < 5 && Math.abs(moveEvent.clientX - startX) < 5) return
@@ -1345,9 +1554,13 @@ select.bt-input{height:32px}
           if (cell === null) return
           const target = dayKey(Number(cell.getAttribute('data-cell')))
           if (target === baseDay) return
+          const shift = target - baseDay
+          if (!hasTime(task)) {
+            onChange(task.id, { day: dayString(taskStartMs(task) + shift) })
+            return
+          }
           const startMs = Date.parse(task.startAt)
           const endMs = task.endAt ? Date.parse(task.endAt) : null
-          const shift = target - baseDay
           onChange(task.id, {
             startAt: new Date(startMs + shift).toISOString(),
             endAt: endMs === null ? null : new Date(endMs + shift).toISOString(),
@@ -1359,8 +1572,8 @@ select.bt-input{height:32px}
       }
 
       const tasksOf = dayMs => tasks
-        .filter(task => dayKey(Date.parse(task.startAt)) === dayMs)
-        .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))
+        .filter(task => taskDayKey(task) === dayKey(dayMs))
+        .sort((a, b) => taskStartMs(a) - taskStartMs(b))
 
       const nav = h('div', { className: 'bt-calbar' },
         h('button', { className: 'bt-btn', onClick: () => setOffset(0) }, t('thisWeek')),
@@ -1385,7 +1598,7 @@ select.bt-input{height:32px}
             key: task.id,
             className: 'bt-mo-item' + (task.status === 'done' ? ' done' : ''),
             style: { borderLeftColor: categoryOf(task.categoryId).color },
-            title: `${formatClock(task.startAt)} ${task.title}`,
+            title: `${hasTime(task) ? `${formatClock(task.startAt)} ` : ''}${task.title}`,
             onPointerDown: event => beginDrag(event, task),
           }, h('span', null, task.title)))))
         })),
@@ -1596,6 +1809,12 @@ select.bt-input{height:32px}
         await operate({ op: 'task.update', id: task.id, patch: { endAt: null } })
       }, [closePopover, operate])
 
+      const setDayOf = useCallback(async (task, value) => {
+        closePopover()
+        if (!value) return
+        await operate({ op: 'task.update', id: task.id, patch: { day: value } })
+      }, [closePopover, operate])
+
       const setStatus = useCallback(async (task, status) => {
         closePopover()
         await operate({ op: 'task.status', id: task.id, status })
@@ -1628,7 +1847,7 @@ select.bt-input{height:32px}
             return h('span', {
               className: 'bt-ed',
               onClick: event => openPopover('start', event, task.id),
-            }, formatWhen(task.startAt, now))
+            }, taskWhen(task, now))
           case 'end':
             return h('span', {
               className: 'bt-ed',
@@ -1870,7 +2089,7 @@ select.bt-input{height:32px}
           h('div', { className: 'bt-prompt' }, selected.prompt || t('detailNone')),
           h('dl', { className: 'bt-kv' },
             h('dt', null, t('detailStart')),
-            h('dd', null, formatWhen(selected.startAt, now)),
+            h('dd', null, taskWhen(selected, now)),
             h('dt', null, t('detailEnd')),
             h('dd', null, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset')),
             h('dt', null, t('detailCategory')),
@@ -2062,9 +2281,14 @@ select.bt-input{height:32px}
           if (popover.kind === 'start' || popover.kind === 'end') {
             const isEnd = popover.kind === 'end'
             return h(TimeEditor, {
-              initial: toLocalInput(isEnd ? task.endAt || task.startAt : task.startAt),
+              initial: isEnd
+                ? toLocalInput(task.endAt || task.startAt)
+                : (hasTime(task) ? toLocalInput(task.startAt) : `${task.day}T09:00`),
+              initialDay: hasTime(task) ? dayString(taskStartMs(task)) : task.day,
+              dayOnly: !isEnd && !hasTime(task),
               isEnd,
               onCommit: value => { void setTime(task, isEnd ? 'end' : 'start', value) },
+              onDay: isEnd ? null : value => { void setDayOf(task, value) },
               onClear: isEnd ? () => { void clearEnd(task) } : null,
               onClose: closePopover,
             })
@@ -2135,19 +2359,38 @@ select.bt-input{height:32px}
      */
     function TimeEditor(props) {
       const [value, setValue] = useState(props.initial)
+      const [dayOnly, setDayOnly] = useState(props.dayOnly === true)
+      const [dayValue, setDayValue] = useState(props.initialDay)
       return [
         h('div', { key: 'h', className: 'bt-pop-h' }, props.isEnd ? t('detailEnd') : t('detailStart')),
         h('div', { key: 'f', className: 'bt-pop-fields' },
-          h('input', {
-            className: 'bt-input',
-            type: 'datetime-local',
-            value,
-            autoFocus: true,
-            onChange: event => setValue(event.target.value),
-            onKeyDown: event => { if (event.key === 'Enter') props.onCommit(value) },
-          }),
+          dayOnly && !props.isEnd
+            ? h('input', {
+              className: 'bt-input',
+              type: 'date',
+              value: dayValue,
+              autoFocus: true,
+              onChange: event => setDayValue(event.target.value),
+              onKeyDown: event => { if (event.key === 'Enter') props.onDay(dayValue) },
+            })
+            : h('input', {
+              className: 'bt-input',
+              type: 'datetime-local',
+              value,
+              autoFocus: true,
+              onChange: event => setValue(event.target.value),
+              onKeyDown: event => { if (event.key === 'Enter') props.onCommit(value) },
+            }),
+          props.isEnd
+            ? null
+            : h('label', { className: 'bt-pop-check', style: { padding: '2px 0' } },
+              h('input', { type: 'checkbox', checked: dayOnly, onChange: event => setDayOnly(event.target.checked) }),
+              t('dayOnlyLabel')),
           h('div', { className: 'bt-pop-row' },
-            h('button', { className: 'bt-btn primary', onClick: () => props.onCommit(value) }, t('confirm')),
+            h('button', {
+              className: 'bt-btn primary',
+              onClick: () => { if (dayOnly && !props.isEnd) props.onDay(dayValue); else props.onCommit(value) },
+            }, t('confirm')),
             props.onClear === null ? null : h('button', { className: 'bt-btn', onClick: props.onClear }, t('clear')))),
       ]
     }

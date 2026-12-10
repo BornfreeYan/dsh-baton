@@ -94,6 +94,35 @@ function optionalText(value, max) {
 }
 
 const INSTANT_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?(Z|[+-]\d{2}:?\d{2})?$/
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/**
+ * Local `YYYY-MM-DD` for an instant.
+ * @param {Date} date - the instant.
+ * @returns {string} the local day key.
+ */
+function dayKeyOf(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * Parse a calendar day (`YYYY-MM-DD`) into local midnight.
+ * @param {unknown} value - caller value.
+ * @param {string} field - field name for the message.
+ * @returns {string} the validated day key.
+ */
+function requireDay(value, field) {
+  if (typeof value !== 'string') bad(`${field} 必填`)
+  const text = value.trim()
+  const match = DAY_RE.exec(text)
+  if (match === null) bad(`${field} 必须是 YYYY-MM-DD`)
+  const [, year, month, day] = match
+  const parsed = new Date(Number(year), Number(month) - 1, Number(day))
+  if (Number.isNaN(parsed.getTime()) || parsed.getMonth() !== Number(month) - 1 || parsed.getDate() !== Number(day)) {
+    bad(`${field} 不是有效日期：${text}`)
+  }
+  return text
+}
 
 /**
  * Parse a caller-supplied instant. A bare or offset-less local form is read in
@@ -134,7 +163,11 @@ function taskProblems(value) {
   if (typeof record.id !== 'string' || record.id.length === 0) problems.push('id')
   if (typeof record.title !== 'string' || record.title.length === 0) problems.push('title')
   if (typeof record.prompt !== 'string') problems.push('prompt')
-  if (typeof record.startAt !== 'string' || Number.isNaN(Date.parse(record.startAt))) problems.push('startAt')
+  const hasStart = typeof record.startAt === 'string' && !Number.isNaN(Date.parse(record.startAt))
+  const hasDay = typeof record.day === 'string' && DAY_RE.test(record.day)
+  if (record.startAt !== null && !hasStart) problems.push('startAt')
+  if (record.day !== null && record.day !== undefined && !hasDay) problems.push('day')
+  if (!hasStart && !hasDay) problems.push('startAt|day')
   if (record.endAt !== null && (typeof record.endAt !== 'string' || Number.isNaN(Date.parse(record.endAt)))) problems.push('endAt')
   if (record.workspaceId !== null && typeof record.workspaceId !== 'string') problems.push('workspaceId')
   if (typeof record.categoryId !== 'string') problems.push('categoryId')
@@ -160,7 +193,8 @@ function normalizeTask(value) {
     id: record.id,
     title: record.title,
     prompt: record.prompt,
-    startAt: record.startAt,
+    startAt: record.startAt ?? null,
+    day: record.startAt ? null : (record.day ?? null),
     endAt: record.endAt ?? null,
     workspaceId: record.workspaceId ?? null,
     categoryId: record.categoryId,
@@ -207,14 +241,20 @@ function startOfDay(date) {
 
 /**
  * The instant after which a `pending` task reads as expired: its end, else the
- * end of its start day (23:59:59.999 local).
- * @param {{ startAt: string, endAt: string | null }} task - the task.
+ * end of its start day (23:59:59.999 local). A day-only task expires at the end
+ * of the day it belongs to.
+ * @param {{ startAt: string | null, day?: string | null, endAt: string | null }} task - the task.
  * @returns {Date} the deadline.
  */
 function deadlineOf(task) {
-  if (typeof task.endAt === 'string' && task.endAt.length > 0) return new Date(task.endAt)
-  const start = new Date(task.startAt)
-  return new Date(startOfDay(start).getTime() + 24 * 60 * 60 * 1000 - 1)
+  if (typeof task.startAt === 'string' && task.startAt.length > 0) {
+    if (typeof task.endAt === 'string' && task.endAt.length > 0) return new Date(task.endAt)
+    const start = new Date(task.startAt)
+    return new Date(startOfDay(start).getTime() + 24 * 60 * 60 * 1000 - 1)
+  }
+  const [year, month, day] = String(task.day).split('-').map(Number)
+  const from = new Date(year, month - 1, day)
+  return new Date(from.getTime() + 24 * 60 * 60 * 1000 - 1)
 }
 
 /**
@@ -446,11 +486,18 @@ export async function apply(ctx) {
   async function createTask(input) {
     const title = requireText(input.title, '任务名', MAX_TITLE)
     const prompt = optionalText(input.prompt, MAX_PROMPT)
-    const start = requireInstant(input.startAt, '开始时间')
-    const endAt = input.endAt === undefined || input.endAt === null || input.endAt === '' ? null : requireInstant(input.endAt, '结束时间')
-    if (endAt !== null && endAt.getTime() < start.getTime()) bad('结束时间不能早于开始时间')
+    const wantsStart = input.startAt !== undefined && input.startAt !== null && input.startAt !== ''
+    const wantsDay = input.day !== undefined && input.day !== null && input.day !== ''
+    if (!wantsStart && !wantsDay) bad('要么给开始时间，要么给日期（只定日期＝当天做，不排时刻）')
+    const start = wantsStart ? requireInstant(input.startAt, '开始时间') : null
+    const day = start === null ? requireDay(input.day, '日期') : null
+    const endAt = start === null || input.endAt === undefined || input.endAt === null || input.endAt === ''
+      ? null
+      : requireInstant(input.endAt, '结束时间')
+    if (endAt !== null && start !== null && endAt.getTime() < start.getTime()) bad('结束时间不能早于开始时间')
     const execMode = input.execMode === undefined || input.execMode === null ? 'notify' : input.execMode
     if (!EXEC_MODES.includes(execMode)) bad('执行方式只能是 notify 或 auto')
+    if (start === null && execMode === 'auto') bad('代干任务必须定一个具体时刻；先给它排个时间再改成代干')
     const categoryId = resolveCategory(input.categoryId)
     const workspaceId = await resolveWorkspace(input.workspaceId, { create: input.createWorkspace === true })
     const now = new Date().toISOString()
@@ -459,7 +506,8 @@ export async function apply(ctx) {
       id: randomUUID(),
       title,
       prompt,
-      startAt: start.toISOString(),
+      startAt: start === null ? null : start.toISOString(),
+      day,
       endAt: endAt === null ? null : endAt.toISOString(),
       workspaceId,
       categoryId,
@@ -471,7 +519,7 @@ export async function apply(ctx) {
       updatedAt: now,
     }
     const notes = []
-    if (execMode === 'auto') {
+    if (execMode === 'auto' && start !== null) {
       if (start.getTime() <= Date.now()) {
         task.repair.push('schedule-past')
         notes.push('开始时间已过，没有创建触发；把它改到未来后会自动补上。')
@@ -505,60 +553,76 @@ export async function apply(ctx) {
     if (current.status === 'done') bad('已完成的任务不能再改；需要的话先新建一条')
     const next = { ...current, repair: current.repair.slice() }
     const notes = []
-    let touchedSchedule = false
 
     if (patch.title !== undefined) next.title = requireText(patch.title, '任务名', MAX_TITLE)
     if (patch.prompt !== undefined) next.prompt = optionalText(patch.prompt, MAX_PROMPT)
-    if (patch.startAt !== undefined) {
-      next.startAt = requireInstant(patch.startAt, '开始时间').toISOString()
-      touchedSchedule = true
-    }
-    if (patch.endAt !== undefined) {
-      next.endAt = patch.endAt === null || patch.endAt === ''
-        ? null
-        : requireInstant(patch.endAt, '结束时间').toISOString()
-    }
-    if (next.endAt !== null && Date.parse(next.endAt) < Date.parse(next.startAt)) bad('结束时间不能早于开始时间')
     if (patch.categoryId !== undefined) next.categoryId = resolveCategory(patch.categoryId)
     if (patch.workspaceId !== undefined) {
       next.workspaceId = await resolveWorkspace(patch.workspaceId, { create: patch.createWorkspace === true })
-      touchedSchedule = true
     }
+
+    const startGiven = patch.startAt !== undefined && patch.startAt !== null && patch.startAt !== ''
+    const dayGiven = patch.day !== undefined && patch.day !== null && patch.day !== ''
+    if (startGiven && dayGiven) bad('时间与日期只能给一个')
+    if (patch.startAt !== undefined && !startGiven) {
+      // An explicit empty start clears the clock: the task keeps a day instead.
+      const fallbackDay = dayGiven
+        ? requireDay(patch.day, '日期')
+        : (next.startAt !== null ? dayKeyOf(new Date(next.startAt)) : next.day)
+      if (fallbackDay === null) bad('要把时间改成"只定日期"，得给一个日期')
+      next.startAt = null
+      next.day = fallbackDay
+      next.endAt = null
+    } else if (startGiven) {
+      next.startAt = requireInstant(patch.startAt, '开始时间').toISOString()
+      next.day = null
+    } else if (dayGiven) {
+      next.day = requireDay(patch.day, '日期')
+      next.startAt = null
+      next.endAt = null
+    }
+
+    if (patch.endAt !== undefined) {
+      next.endAt = next.startAt === null || patch.endAt === null || patch.endAt === ''
+        ? null
+        : requireInstant(patch.endAt, '结束时间').toISOString()
+    }
+    if (next.endAt !== null && next.startAt !== null && Date.parse(next.endAt) < Date.parse(next.startAt)) {
+      bad('结束时间不能早于开始时间')
+    }
+    if (next.startAt === null && next.day === null) bad('任务必须有时间或日期')
+
     if (patch.execMode !== undefined) {
       if (!EXEC_MODES.includes(patch.execMode)) bad('执行方式只能是 notify 或 auto')
-      if (patch.execMode !== next.execMode) {
-        next.execMode = patch.execMode
-        touchedSchedule = true
-      }
+      next.execMode = patch.execMode
+    }
+    if (next.execMode === 'auto' && next.startAt === null) {
+      bad('代干任务必须定一个具体时刻；先给它排个时间再改成代干')
     }
     if (patch.status !== undefined) {
       if (!TASK_STATUSES.includes(patch.status)) bad('状态只能是 pending / running / done')
       next.status = patch.status
     }
 
-    if (touchedSchedule || next.title !== current.title || next.prompt !== current.prompt) touchedSchedule = true
-
-    if (next.execMode === 'notify') {
-      if (next.scheduleId !== null) {
-        const gone = await deleteSchedule(next.scheduleId)
-        if (!gone) next.repair.push('schedule-delete-failed')
-        next.scheduleId = null
-      }
-    } else if (Date.parse(next.startAt) <= Date.now()) {
-      if (next.scheduleId !== null) {
-        await deleteSchedule(next.scheduleId)
-        next.scheduleId = null
-      }
-      if (!next.repair.includes('schedule-past')) next.repair.push('schedule-past')
-      notes.push('开始时间已过，这条代干任务没有触发。')
-    } else if (touchedSchedule) {
+    const startMs = next.startAt === null ? null : Date.parse(next.startAt)
+    if (next.execMode === 'auto' && startMs !== null && startMs > Date.now()) {
       const scheduleId = await syncSchedule(next)
       next.scheduleId = scheduleId
       if (scheduleId === null) {
-        next.repair.push('schedule-failed')
+        next.repair = [...new Set([...next.repair, 'schedule-failed'])]
         notes.push('触发没建起来，到点不会自动跑。')
       } else {
         next.repair = next.repair.filter(flag => flag !== 'schedule-failed' && flag !== 'schedule-past' && flag !== 'schedule-missing')
+      }
+    } else {
+      if (next.scheduleId !== null) {
+        const gone = await deleteSchedule(next.scheduleId)
+        if (!gone) next.repair = [...new Set([...next.repair, 'schedule-delete-failed'])]
+        next.scheduleId = null
+      }
+      if (next.execMode === 'auto' && startMs !== null && startMs <= Date.now()) {
+        next.repair = [...new Set([...next.repair, 'schedule-past'])]
+        notes.push('开始时间已过，这条代干任务没有触发。')
       }
     }
 
@@ -568,12 +632,6 @@ export async function apply(ctx) {
     return { task: next, notes }
   }
 
-  /**
-   * Delete one task and its trigger; a trigger that will not delete blocks the
-   * record removal so no orphan alarm can fire later.
-   * @param {string} id - task id.
-   * @returns {Promise<void>} resolution after removal.
-   */
   async function deleteTask(id) {
     const current = tasks.get(id)
     if (current === undefined) return
@@ -696,9 +754,10 @@ export async function apply(ctx) {
   /**
    * Apply one page operation. Every branch validates before writing.
    * @param {Record<string, any>} body - decoded request body.
+   * @param {AbortSignal} [signal] - the HTTP request's lifetime.
    * @returns {Promise<Record<string, unknown>>} the outcome.
    */
-  async function applyOperation(body) {
+  async function applyOperation(body, signal) {
     const operation = body.op
     const notes = []
     switch (operation) {
@@ -750,6 +809,15 @@ export async function apply(ctx) {
         await categories.delete(id)
         bump()
         return {}
+      }
+      case 'workspace.pick': {
+        const picker = service('directoryPicker')
+        if (picker === undefined) bad('当前组合没有目录选择服务')
+        const capability = picker.capability()
+        if (capability.kind !== 'native') bad('这个部署用的是应用内目录浏览器，请用下面的手动输入')
+        const chosen = await capability.pick(signal ?? new AbortController().signal)
+        if (chosen === null || chosen === undefined) return { cancelled: true }
+        return { path: chosen }
       }
       case 'workspace.create': {
         const path = requireText(body.path, '目录', 4000)
@@ -819,7 +887,9 @@ export async function apply(ctx) {
             sendJson(res, 400, { ok: false, error: '请求体必须是对象' })
             return
           }
-          const result = await applyOperation(body)
+          const controller = new AbortController()
+          res.on('close', () => { controller.abort() })
+          const result = await applyOperation(body, controller.signal)
           sendJson(res, 200, { ok: true, ...result, ...snapshot() })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -838,7 +908,8 @@ export async function apply(ctx) {
       id: { type: 'string', description: '任务 id。' },
       title: { type: 'string', description: '任务名。' },
       prompt: { type: 'string', description: '给 agent 的指令，也可以是给人看的说明。' },
-      start: { type: 'string', description: '开始时间，ISO 8601；也可以写本地时间 `YYYY-MM-DD HH:mm`。' },
+      start: { type: 'string', description: '开始时间，ISO 8601；也可以写本地时间 `YYYY-MM-DD HH:mm`。只定日期时为空。' },
+      day: { type: 'string', description: '只定日期时的 `YYYY-MM-DD`；有时间时为空。' },
       end: { type: 'string', description: '结束时间，可留空。只用于画时间块，到点不触发。' },
       status: { type: 'string', enum: TASK_STATUSES, description: 'pending 未开始 / running 进行中 / done 已完成。' },
       mode: { type: 'string', enum: EXEC_MODES, description: 'notify 只提醒 / auto 到点让 agent 跑。' },
@@ -862,7 +933,8 @@ export async function apply(ctx) {
       id: task.id,
       title: task.title,
       prompt: task.prompt,
-      start: task.startAt,
+      start: task.startAt ?? '',
+      day: task.day ?? '',
       end: task.endAt ?? '',
       status: task.status,
       mode: task.execMode,
@@ -874,21 +946,23 @@ export async function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'baton_create',
-    description: '在任务板里建一条一次性任务。start/mode 决定它怎么发生：notify（默认）到点只在页面弹提醒，不会开对话；auto 到点会自动开一个新会话、让 agent 按 prompt 去干。时间是绝对时刻，'
-      + '请用 ISO 8601 带时区（例如 2026-12-10T19:30:00+08:00）或本地时间 `YYYY-MM-DD HH:mm`。用户说"提醒我""记一下"用 notify；说"帮我把…做了"用 auto。',
+    description: '在任务板里建一条一次性任务。两种时间形态：给 start（具体时刻）＝按时排；只给 day（YYYY-MM-DD）＝"今天要做但没定几点"，落在当天，不触发提醒。start/day 二选一必填。'
+      + 'mode：notify（默认）到点只在页面弹提醒，不会开对话；auto 到点自动开一个新会话让 agent 按 prompt 去干（auto 必须给 start）。'
+      + '用户说"提醒我""记一下"用 notify；说"帮我把…做了"用 auto；说"今天要做但没定时间"就只给 day。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         title: { type: 'string', description: '任务名，一行能看懂，最多 120 字。' },
-        start: { type: 'string', description: '开始时间。ISO 8601，或本地时间 `YYYY-MM-DD HH:mm`。' },
+        start: { type: 'string', description: '开始时间。ISO 8601（带时区）或本地时间 `YYYY-MM-DD HH:mm`。与 day 二选一。' },
+        day: { type: 'string', description: '只定日期（YYYY-MM-DD），不排时刻：当天要做，但没说几点。与 start 二选一。' },
         prompt: { type: 'string', description: '任务内容。auto 任务里这是 agent 要执行的指令；notify 任务里这是给人看的说明。' },
         end: { type: 'string', description: '结束时间，可留空。只用于算时长和画块，到点不触发。' },
         mode: { type: 'string', enum: EXEC_MODES, description: 'notify（只提醒，默认）或 auto（代干）。' },
         category: { type: 'string', description: '分类名，例如 工作 / 学习 / 生活；不确定就留空。' },
         workspace: { type: 'string', description: '关联的工作区名或目录；auto 任务的新会话会在这个目录里跑。留空表示不绑定。' },
       },
-      required: ['title', 'start'],
+      required: ['title'],
     },
     output: {
       schema: {
@@ -907,6 +981,7 @@ export async function apply(ctx) {
         title: args.title,
         prompt: args.prompt,
         startAt: args.start,
+        day: args.day,
         endAt: args.end,
         execMode: args.mode,
         categoryId: args.category,
@@ -919,14 +994,15 @@ export async function apply(ctx) {
   ctx.effect(() => ctx.tools.register({
     name: 'baton_update',
     description: '改任务板上已有的一条任务：改期、改名、改内容、改执行方式、改分类或工作区，或者推进状态（pending→running→done）。已完成的（done）不能改。只传要改的字段。'
-      + '注意：改开始时间不会顺手挪结束时间，需要一起给。',
+      + '把"只定日期"的任务排上时刻：给 start；把有时刻的任务退回"当天做、没定几点"：给 day。注意：改开始时间不会顺手挪结束时间，需要一起给。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         id: { type: 'string', description: '任务 id，来自 baton_list 或建任务时的返回。' },
         title: { type: 'string', description: '新的任务名。' },
-        start: { type: 'string', description: '新的开始时间。' },
+        start: { type: 'string', description: '新的开始时间；给了就把任务变成"有具体时刻"。' },
+        day: { type: 'string', description: '新的日期（YYYY-MM-DD）；给了就把任务变成"当天做、不排时刻"。' },
         end: { type: 'string', description: '新的结束时间；传空字符串表示清掉。' },
         prompt: { type: 'string', description: '新的内容。' },
         mode: { type: 'string', enum: EXEC_MODES, description: '新的执行方式。' },
@@ -952,6 +1028,7 @@ export async function apply(ctx) {
       const patch = {}
       if (args.title !== undefined) patch.title = args.title
       if (args.start !== undefined) patch.startAt = args.start
+      if (args.day !== undefined) patch.day = args.day
       if (args.end !== undefined) patch.endAt = args.end
       if (args.prompt !== undefined) patch.prompt = args.prompt
       if (args.mode !== undefined) patch.execMode = args.mode
@@ -1025,7 +1102,7 @@ export async function apply(ctx) {
         if (status === 'open' && task.status === 'done') return false
         if (status !== 'open' && status !== 'all' && status !== 'expired' && task.status !== status) return false
         if (status === 'expired' && !expired) return false
-        const start = new Date(task.startAt)
+        const start = new Date(startMsOf(task))
         if (range === 'today' && (start < today || start.getTime() >= today.getTime() + 86_400_000)) return false
         if (range === 'tomorrow') {
           const tomorrow = new Date(today.getTime() + 86_400_000)
@@ -1042,7 +1119,7 @@ export async function apply(ctx) {
         const doneA = a.task.status === 'done'
         const doneB = b.task.status === 'done'
         if (doneA !== doneB) return doneA ? 1 : -1
-        return Date.parse(a.task.startAt) - Date.parse(b.task.startAt)
+        return startMsOf(a.task) - startMsOf(b.task)
       })
       return {
         count: decorated.length,
@@ -1114,7 +1191,9 @@ async function ensureCategories(tasks, categories) {
 function renderTask(task, note) {
   const parts = [
     `${task.title}`,
-    `时间：${formatToolTime(task.start)}${task.end ? `–${formatToolTime(task.end)}` : ''}`,
+    task.day
+      ? `日期：${task.day}（只定日期，没排时刻）`
+      : `时间：${formatToolTime(task.start)}${task.end ? `–${formatToolTime(task.end)}` : ''}`,
     `状态：${statusWord(task.status)}${task.expired ? '（已过期）' : ''}`,
     `方式：${task.mode === 'auto' ? '代干' : '提醒'}`,
   ]
@@ -1134,7 +1213,7 @@ function renderTask(task, note) {
 function renderList(value) {
   if (value.count === 0) return '任务板里没有符合条件的任务。'
   const lines = value.tasks.map((task, index) => {
-    const when = formatToolTime(task.start)
+    const when = task.day ? `${task.day}（未定时间）` : formatToolTime(task.start)
     return `${index + 1}. [${statusWord(task.status)}${task.expired ? '/已过期' : ''}] ${when} · ${task.title}`
       + `${task.mode === 'auto' ? ' · 代干' : ''}${task.workspace ? ` · ${task.workspace}` : ''} (${task.id})`
   })
@@ -1142,10 +1221,22 @@ function renderList(value) {
 }
 
 /**
- * @param {string} iso - instant.
- * @returns {string} local `MM-DD HH:mm`.
+ * Local-midnight instant of a task, timed or day-only.
+ * @param {{ startAt: string | null, day: string | null }} task - the task.
+ * @returns {number} epoch ms.
+ */
+function startMsOf(task) {
+  if (typeof task.startAt === 'string' && task.startAt.length > 0) return Date.parse(task.startAt)
+  const [year, month, day] = String(task.day ?? '1970-01-01').split('-').map(Number)
+  return new Date(year, month - 1, day).getTime()
+}
+
+/**
+ * @param {string | null | undefined} iso - instant.
+ * @returns {string} local `MM-DD HH:mm`, or an empty string.
  */
 function formatToolTime(iso) {
+  if (typeof iso !== 'string' || iso.length === 0) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return String(iso)
   const pad = (n) => String(n).padStart(2, '0')
