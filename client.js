@@ -659,14 +659,18 @@ window.__ModuleLoader__.load({
 .bt-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:10px}
 .bt-btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 .bt-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.bt-btn.on{border-color:var(--dsw-alias-border-selected,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary)}
+.bt-btn.on{
+  border-color:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 32%, var(--dsw-alias-border-l2));
+  background:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 8%, transparent);
+  color:var(--dsw-alias-label-primary-bluish, var(--dsw-alias-label-primary));
+}
 .bt-btn.primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
 .bt-btn.primary:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-on-color,#fff)}
 .bt-btn.danger{color:var(--dsw-alias-state-error-primary,#e5564b);border-color:var(--dsw-alias-border-l2)}
 .bt-btn:disabled{opacity:.5;cursor:default}
 .bt-vsep{width:1px;height:18px;background:var(--dsw-alias-border-l1);margin:0 4px}
 .bt-list{border-top:1px solid var(--dsw-alias-border-l1)}
-.bt-headrow{display:flex;align-items:center;height:30px;color:var(--dsw-alias-label-tertiary);font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:0 8px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base)}
+.bt-headrow{display:flex;align-items:center;height:30px;color:var(--dsw-alias-label-tertiary);font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:0 8px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-layer-1)}
 .bt-headrow .bt-cell{user-select:none}
 .bt-headrow .bt-cell.drag{cursor:grab}
 .bt-headrow .bt-cell.dragging{opacity:.45}
@@ -762,8 +766,14 @@ select.bt-input{height:32px}
 .bt-col{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0}
 .bt-top{width:100%;max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px)}
 .bt-views{display:flex;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:2px}
-.bt-views button{height:24px;padding:0 11px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
-.bt-views button.on{background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-primary)}
+.bt-views button{height:24px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.bt-views button:hover{color:var(--dsw-alias-label-primary)}
+.bt-views button.on{
+  background:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 13%, transparent);
+  color:var(--dsw-alias-label-primary-bluish, var(--dsw-alias-label-primary));
+  font-weight:500;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-link, #4176e6) 26%, transparent);
+}
 .bt-row{--bt-row-bg:var(--dsw-alias-bg-base)}
 .bt-row:hover{--bt-row-bg:var(--dsw-alias-interactive-bg-hover)}
 .bt-row.sel{--bt-row-bg:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}
@@ -1348,7 +1358,9 @@ select.bt-input{height:32px}
         document.addEventListener('pointerup', onUp, true)
       }
 
-      const tasksOf = dayMs => tasks.filter(task => dayKey(Date.parse(task.startAt)) === dayMs)
+      const tasksOf = dayMs => tasks
+        .filter(task => dayKey(Date.parse(task.startAt)) === dayMs)
+        .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))
 
       const nav = h('div', { className: 'bt-calbar' },
         h('button', { className: 'bt-btn', onClick: () => setOffset(0) }, t('thisWeek')),
@@ -1375,7 +1387,7 @@ select.bt-input{height:32px}
             style: { borderLeftColor: categoryOf(task.categoryId).color },
             title: `${formatClock(task.startAt)} ${task.title}`,
             onPointerDown: event => beginDrag(event, task),
-          }, h('span', null, `${formatClock(task.startAt)} ${task.title}`)))))
+          }, h('span', null, task.title)))))
         })),
         ghost === null ? null : h('div', {
           className: 'bt-ghost',
