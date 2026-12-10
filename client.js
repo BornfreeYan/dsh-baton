@@ -71,6 +71,10 @@ window.__ModuleLoader__.load({
         sortStartDesc: '开始 ↓',
         sortCategory: '分类',
         sortStatus: '状态',
+        group: '分组',
+        groupNone: '不分组',
+        groupCategory: '按分类',
+        groupStatus: '按状态',
         statusOpen: '未完成',
         statusAll: '全部',
         statusPending: '未开始',
@@ -183,6 +187,10 @@ window.__ModuleLoader__.load({
         sortStartDesc: 'Start ↓',
         sortCategory: 'Category',
         sortStatus: 'Status',
+        group: 'Group',
+        groupNone: 'No grouping',
+        groupCategory: 'By category',
+        groupStatus: 'By status',
         statusOpen: 'Open',
         statusAll: 'All',
         statusPending: 'Not started',
@@ -576,9 +584,23 @@ window.__ModuleLoader__.load({
       return t('sortStartAsc')
     }
 
+    /**
+     * Toolbar word for a grouping value.
+     * @param {string} value - grouping value.
+     * @returns {string} the label.
+     */
+    function groupWord(value) {
+      if (value === 'category') return t('groupCategory')
+      if (value === 'status') return t('groupStatus')
+      return t('groupNone')
+    }
+
     /* ------------------------------------------------------------- persistence */
 
     const STORE_COLUMNS = 'baton.columns'
+    const STORE_ORDER = 'baton.columnOrder'
+    const STORE_HIDDEN = 'baton.columnHidden'
+    const STORE_DETAIL_W = 'baton.detailWidth'
     const STORE_SUMMARY = 'baton.showSummary'
 
     const COLUMN_DEFS = [
@@ -592,6 +614,8 @@ window.__ModuleLoader__.load({
     ]
 
     const DEFAULT_COLUMNS = ['task', 'category', 'start', 'end']
+    const NON_FIXED_COLUMNS = COLUMN_DEFS.filter(column => !column.fixed).map(column => column.key)
+    const DEFAULT_HIDDEN = ['status', 'mode', 'workspace']
 
     /**
      * @param {string} key - storage key.
@@ -638,7 +662,13 @@ window.__ModuleLoader__.load({
 .bt-btn:disabled{opacity:.5;cursor:default}
 .bt-vsep{width:1px;height:18px;background:var(--dsw-alias-border-l1);margin:0 4px}
 .bt-list{border-top:1px solid var(--dsw-alias-border-l1)}
-.bt-headrow{display:flex;align-items:center;height:30px;color:var(--dsw-alias-label-tertiary);font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:0 8px}
+.bt-headrow{display:flex;align-items:center;height:30px;color:var(--dsw-alias-label-tertiary);font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l1);padding:0 8px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base)}
+.bt-headrow .bt-cell{user-select:none}
+.bt-headrow .bt-cell.drag{cursor:grab}
+.bt-headrow .bt-cell.dragging{opacity:.45}
+.bt-headrow .bt-cell.over{box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary)}
+.bt-grp{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;margin:8px 0 2px;color:var(--dsw-alias-label-secondary);font-size:11.5px;background:var(--dsw-alias-bg-layer-1);border-radius:6px}
+.bt-grp .n{color:var(--dsw-alias-label-tertiary)}
 .bt-row{display:flex;align-items:center;min-height:44px;padding:4px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);border-radius:8px;cursor:default}
 .bt-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .bt-row.sel{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}
@@ -666,7 +696,8 @@ window.__ModuleLoader__.load({
 .bt-pill{display:inline-block;padding:1px 7px;border-radius:20px;font-size:11px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
 .bt-pill.auto{border-color:var(--dsw-alias-state-done-primary,#3aa76d);color:var(--dsw-alias-state-done-primary,#3aa76d)}
 .bt-warn{display:inline-block;font-size:10.5px;color:var(--dsw-alias-state-warn-primary,#d9a40b);border:1px solid currentColor;border-radius:20px;padding:0 6px;line-height:16px}
-.bt-detail{width:340px;flex:0 0 340px;border-left:1px solid var(--dsw-alias-border-l1);overflow:auto;background:var(--dsw-alias-bg-base)}
+.bt-detail{width:var(--bt-detail-w,340px);flex:0 0 var(--bt-detail-w,340px);border-left:1px solid var(--dsw-alias-border-l1);overflow:auto;background:var(--dsw-alias-bg-base);position:relative}
+.bt-detail .bt-rz{position:absolute;left:-4px;top:0;bottom:0;width:9px;cursor:col-resize;z-index:4}
 [data-platform=darwin] .bt-detail{padding-top:var(--dsh-frame-top-clearance,0px)}
 .bt-detail-inner{padding:18px 18px 48px}
 .bt-dhead{display:flex;align-items:flex-start;gap:8px}
@@ -1250,6 +1281,21 @@ select.bt-input{height:32px}
       const first = new Date(base.getFullYear(), base.getMonth() + offset, 1)
       const start = dayKey(first.getTime()) - ((first.getDay() + 6) % 7) * DAY_MS
       const todayKey = dayKey(now)
+      const rootRef = useRef(null)
+
+      useEffect(() => {
+        const root = rootRef.current
+        const scroller = root && root.closest('.bt-scroll')
+        if (!scroller) return
+        const cell = root.querySelector(`[data-cell="${todayKey}"]`)
+        if (cell === null) {
+          scroller.scrollTop = 0
+          return
+        }
+        const cellRect = cell.getBoundingClientRect()
+        const scrollRect = scroller.getBoundingClientRect()
+        scroller.scrollTop += cellRect.top - scrollRect.top - (scroller.clientHeight - cellRect.height) / 2
+      }, [offset])
       const cells = []
       for (let index = 0; index < 42; index += 1) cells.push(start + index * DAY_MS)
 
@@ -1306,7 +1352,7 @@ select.bt-input{height:32px}
         h('button', { className: 'bt-btn', onClick: () => setOffset(current => current + 1), title: t('next') }, '›'),
         h('span', { className: 'bt-caltitle' }, `${first.getFullYear()}年${first.getMonth() + 1}月`))
 
-      return h('div', { className: 'bt-cal' },
+      return h('div', { className: 'bt-cal', ref: rootRef },
         nav,
         h('div', { className: 'bt-mo-head' }, t('weekDays').map((label, index) => h('div', { key: index }, `周${label}`))),
         h('div', { className: 'bt-mo-grid' }, cells.map(day => {
@@ -1344,9 +1390,24 @@ select.bt-input{height:32px}
       const [sort, setSort] = useState('start-asc')
       const [viewMode, setViewMode] = useState('list')
       const [selectedId, setSelectedId] = useState(null)
-      const [columns, setColumns] = useState(() => {
-        const stored = readLocal(STORE_COLUMNS, null)
-        return Array.isArray(stored) && stored.length > 0 ? stored : DEFAULT_COLUMNS
+      const [columnOrder, setColumnOrder] = useState(() => {
+        const stored = readLocal(STORE_ORDER, null)
+        const base = Array.isArray(stored) ? stored.filter(key => NON_FIXED_COLUMNS.includes(key)) : []
+        for (const key of NON_FIXED_COLUMNS) if (!base.includes(key)) base.push(key)
+        return base
+      })
+      const [columnHidden, setColumnHidden] = useState(() => {
+        const stored = readLocal(STORE_HIDDEN, null)
+        if (Array.isArray(stored)) return stored.filter(key => NON_FIXED_COLUMNS.includes(key))
+        const legacy = readLocal(STORE_COLUMNS, null)
+        if (Array.isArray(legacy) && legacy.length > 0) return NON_FIXED_COLUMNS.filter(key => !legacy.includes(key))
+        return DEFAULT_HIDDEN
+      })
+      const [columnDrag, setColumnDrag] = useState(null)
+      const [group, setGroup] = useState('none')
+      const [detailWidth, setDetailWidth] = useState(() => {
+        const stored = readLocal(STORE_DETAIL_W, null)
+        return typeof stored === 'number' && stored >= 280 && stored <= 640 ? stored : 340
       })
       const [showSummary, setShowSummary] = useState(() => readLocal(STORE_SUMMARY, true) !== false)
       const [popover, setPopover] = useState(null)
@@ -1400,7 +1461,13 @@ select.bt-input{height:32px}
       const rows = sortRows(tasks.filter(task => passFilter(task, view, now)), sort, now)
       const selected = selectedId === null ? null : tasks.find(task => task.id === selectedId) || null
 
-      const visibleColumns = COLUMN_DEFS.filter(column => column.fixed || columns.includes(column.key))
+      const visibleColumns = [
+        COLUMN_DEFS[0],
+        ...columnOrder
+          .filter(key => !columnHidden.includes(key))
+          .map(key => COLUMN_DEFS.find(column => column.key === key))
+          .filter(Boolean),
+      ]
 
       const openPopover = useCallback((kind, event, taskId) => {
         const rect = event.currentTarget.getBoundingClientRect()
@@ -1409,12 +1476,68 @@ select.bt-input{height:32px}
 
       const closePopover = useCallback(() => setPopover(null), [])
 
-      const setColumn = useCallback((key, visible) => {
-        setColumns(current => {
-          const next = visible ? [...new Set([...current, key])] : current.filter(item => item !== key)
-          writeLocal(STORE_COLUMNS, next)
+      const setColumnVisible = useCallback((key, visible) => {
+        setColumnHidden(current => {
+          const next = visible ? current.filter(item => item !== key) : [...new Set([...current, key])]
+          writeLocal(STORE_HIDDEN, next)
           return next
         })
+      }, [])
+
+      const colDragRef = useRef(null)
+
+      const beginColumnDrag = useCallback((event, key) => {
+        if (event.button !== 0 || key === 'task') return
+        event.preventDefault()
+        const startX = event.clientX
+        let moved = false
+        const onMove = moveEvent => {
+          if (!moved && Math.abs(moveEvent.clientX - startX) < 5) return
+          moved = true
+          const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          const head = under && under.closest ? under.closest('[data-col]') : null
+          const overKey = head === null ? null : head.getAttribute('data-col')
+          colDragRef.current = { key, overKey }
+          setColumnDrag({ key, overKey })
+        }
+        const onUp = () => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          const finished = colDragRef.current
+          colDragRef.current = null
+          setColumnDrag(null)
+          if (moved && finished && finished.overKey && finished.overKey !== finished.key && finished.overKey !== 'task') {
+            setColumnOrder(order => {
+              const next = order.filter(item => item !== finished.key)
+              const index = next.indexOf(finished.overKey)
+              next.splice(index < 0 ? next.length : index, 0, finished.key)
+              writeLocal(STORE_ORDER, next)
+              return next
+            })
+          }
+        }
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
+      }, [])
+
+      const resizeRef = useRef(null)
+
+      const beginDetailResize = useCallback(event => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        const onMove = moveEvent => {
+          const width = Math.max(280, Math.min(640, window.innerWidth - moveEvent.clientX))
+          resizeRef.current = width
+          setDetailWidth(width)
+        }
+        const onUp = () => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          if (resizeRef.current !== null) writeLocal(STORE_DETAIL_W, resizeRef.current)
+          resizeRef.current = null
+        }
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
       }, [])
 
       const toggleSummary = useCallback(value => {
@@ -1549,6 +1672,12 @@ select.bt-input{height:32px}
             onClick: event => openPopover('sort', event),
           }, `${t('sort')} · ${sortWord(sort)}`)
           : null,
+        viewMode === 'list'
+          ? h('button', {
+            className: 'bt-btn' + (group === 'none' ? '' : ' on'),
+            onClick: event => openPopover('group', event),
+          }, `${t('group')} · ${groupWord(group)}`)
+          : null,
         h('span', { className: 'bt-vsep' }),
         viewMode === 'list'
           ? h('button', { className: 'bt-btn', onClick: event => openPopover('columns', event) }, `${t('columns')} ▾`)
@@ -1561,6 +1690,100 @@ select.bt-input{height:32px}
             onClick: () => { void Notification.requestPermission().then(permission => { if (permission !== 'granted') fail(t('notifyDenied')) }) },
           }, t('askNotify'))
           : null)
+
+      const groupLabel = key => {
+        if (group === 'category') {
+          const category = categoryOf(key)
+          return h('span', null, h('span', { className: 'bt-swatch', style: { background: category.color } }), category.name)
+        }
+        return h('span', null, statusWord(key))
+      }
+
+      const sections = (() => {
+        if (group === 'none') return [{ key: null, rows }]
+        const order = []
+        const buckets = new Map()
+        for (const task of rows) {
+          const key = group === 'category' ? task.categoryId : effectiveStatus(task, now)
+          if (!buckets.has(key)) {
+            buckets.set(key, [])
+            order.push(key)
+          }
+          buckets.get(key).push(task)
+        }
+        return order.map(key => ({ key, rows: buckets.get(key) }))
+      })()
+
+      const rowNode = (task, index, count) => {
+        const status = effectiveStatus(task, now)
+        return h('div', {
+          key: task.id,
+          className: 'bt-row'
+            + (task.status === 'done' ? ' done' : '')
+            + (selectedId === task.id ? ' sel' : '')
+            + (index === 0 ? ' first' : '')
+            + (index === count - 1 ? ' last' : ''),
+          role: 'button',
+          tabIndex: 0,
+          'aria-label': task.title,
+          onClick: event => {
+            if (event.target.closest('.bt-ed')) return
+            setSelectedId(task.id)
+          },
+          onKeyDown: event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              setSelectedId(task.id)
+            }
+          },
+        },
+        h('div', { className: 'bt-gutter' },
+          h('span', {
+            className: 'bt-dot ' + status,
+            title: statusWord(status),
+            onClick: event => openPopover('status', event, task.id),
+          })),
+        visibleColumns.map(column => {
+          if (column.key === 'task') {
+            return h('div', { key: 'task', className: 'bt-cell task' },
+              editing !== null && editing.id === task.id
+                ? h('input', {
+                  autoFocus: true,
+                  defaultValue: task.title,
+                  onClick: event => event.stopPropagation(),
+                  onKeyDown: event => {
+                    if (event.key === 'Enter') { void commitTitle(task, event.currentTarget.value) }
+                    if (event.key === 'Escape') setEditing(null)
+                  },
+                  onBlur: event => { void commitTitle(task, event.currentTarget.value) },
+                })
+                : h('span', {
+                  className: 'bt-tt',
+                  onClick: event => { event.stopPropagation(); setEditing({ id: task.id }) },
+                }, task.title),
+              showSummary && task.prompt
+                ? h('span', { className: 'bt-sub', title: task.prompt }, task.prompt)
+                : null,
+              (task.repair || []).length > 0 ? h('span', null, h(RepairBadge, { task })) : null)
+          }
+          return h('div', {
+            key: column.key,
+            className: 'bt-cell ' + column.flex,
+          }, cellText(task, column.key))
+        }))
+      }
+
+      const listNodes = []
+      sections.forEach(section => {
+        if (group !== 'none') {
+          listNodes.push(h('div', { key: `grp-${section.key}`, className: 'bt-grp' },
+            groupLabel(section.key),
+            h('span', { className: 'n' }, `${section.rows.length}`)))
+        }
+        section.rows.forEach((task, index) => {
+          listNodes.push(rowNode(task, index, section.rows.length))
+        })
+      })
 
       const listBody = snapshot.error !== null
         ? h('div', { className: 'bt-empty' },
@@ -1582,66 +1805,14 @@ select.bt-input{height:32px}
               h('div', { className: 'bt-gutter' }),
               visibleColumns.map(column => h('div', {
                 key: column.key,
-                className: 'bt-cell ' + column.flex,
+                'data-col': column.key,
+                className: 'bt-cell ' + column.flex
+                  + (column.fixed ? '' : ' drag')
+                  + (columnDrag !== null && columnDrag.key === column.key ? ' dragging' : '')
+                  + (columnDrag !== null && columnDrag.overKey === column.key ? ' over' : ''),
+                onPointerDown: event => beginColumnDrag(event, column.key),
               }, t(column.label)))),
-            rows.map((task, index) => {
-              const status = effectiveStatus(task, now)
-              return h('div', {
-                key: task.id,
-                className: 'bt-row'
-                  + (task.status === 'done' ? ' done' : '')
-                  + (selectedId === task.id ? ' sel' : '')
-                  + (index === 0 ? ' first' : '')
-                  + (index === rows.length - 1 ? ' last' : ''),
-                role: 'button',
-                tabIndex: 0,
-                'aria-label': task.title,
-                onClick: event => {
-                  if (event.target.closest('.bt-ed')) return
-                  setSelectedId(task.id)
-                },
-                onKeyDown: event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    setSelectedId(task.id)
-                  }
-                },
-              },
-              h('div', { className: 'bt-gutter' },
-                h('span', {
-                  className: 'bt-dot ' + status,
-                  title: statusWord(status),
-                  onClick: event => openPopover('status', event, task.id),
-                })),
-              visibleColumns.map(column => {
-                if (column.key === 'task') {
-                  return h('div', { key: 'task', className: 'bt-cell task' },
-                    editing !== null && editing.id === task.id
-                      ? h('input', {
-                        autoFocus: true,
-                        defaultValue: task.title,
-                        onClick: event => event.stopPropagation(),
-                        onKeyDown: event => {
-                          if (event.key === 'Enter') { void commitTitle(task, event.currentTarget.value) }
-                          if (event.key === 'Escape') setEditing(null)
-                        },
-                        onBlur: event => { void commitTitle(task, event.currentTarget.value) },
-                      })
-                      : h('span', {
-                        className: 'bt-tt',
-                        onClick: event => { event.stopPropagation(); setEditing({ id: task.id }) },
-                      }, task.title),
-                    showSummary && task.prompt
-                      ? h('span', { className: 'bt-sub', title: task.prompt }, task.prompt)
-                      : null,
-                    (task.repair || []).length > 0 ? h('span', null, h(RepairBadge, { task })) : null)
-                }
-                return h('div', {
-                  key: column.key,
-                  className: 'bt-cell ' + column.flex,
-                }, cellText(task, column.key))
-              }))
-            }))
+            listNodes)
 
       const calendarTasks = tasks.filter(task => {
         if (view.status === 'all') return true
@@ -1656,8 +1827,12 @@ select.bt-input{height:32px}
           ? h(WeekView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
           : h(MonthView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
 
-      const detailEl = selected === null ? null : h('aside', { className: 'bt-detail' },
-        h('div', { className: 'bt-detail-inner' },
+      const detailEl = selected === null ? null : h('aside', {
+        className: 'bt-detail',
+        style: { '--bt-detail-w': `${detailWidth}px` },
+      },
+      h('div', { className: 'bt-rz', onPointerDown: beginDetailResize, title: t('dragHint') }),
+      h('div', { className: 'bt-detail-inner' },
           h('div', { className: 'bt-dhead' },
             h('h2', null, selected.title),
             h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
@@ -1786,17 +1961,31 @@ select.bt-input{height:32px}
           if (popover.kind === 'columns') {
             return [
               h('div', { key: 'h', className: 'bt-pop-h' }, t('columns')),
-              ...COLUMN_DEFS.filter(column => !column.fixed).map(column => h('label', { key: column.key, className: 'bt-pop-check' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: columns.includes(column.key),
-                  onChange: event => setColumn(column.key, event.target.checked),
-                }),
-                t(column.label))),
+              ...columnOrder.map(key => {
+                const column = COLUMN_DEFS.find(entry => entry.key === key)
+                return h('label', { key, className: 'bt-pop-check' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: !columnHidden.includes(key),
+                    onChange: event => setColumnVisible(key, event.target.checked),
+                  }),
+                  t(column.label))
+              }),
               h('div', { key: 'h2', className: 'bt-pop-h' }, t('colTask')),
               h('label', { key: 'summary', className: 'bt-pop-check' },
                 h('input', { type: 'checkbox', checked: showSummary, onChange: event => toggleSummary(event.target.checked) }),
                 t('showSummary')),
+            ]
+          }
+          if (popover.kind === 'group') {
+            return [
+              h('div', { key: 'h', className: 'bt-pop-h' }, t('group')),
+              ...[['none', t('groupNone')], ['category', t('groupCategory')], ['status', t('groupStatus')]]
+                .map(([value, label]) => h('div', {
+                  key: value,
+                  className: 'bt-pop-i' + (group === value ? ' on' : ''),
+                  onClick: () => { setGroup(value); closePopover() },
+                }, label, group === value ? h('span', { className: 'ck' }, '✓') : null)),
             ]
           }
           if (popover.kind === 'categories') {
