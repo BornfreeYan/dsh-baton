@@ -22,7 +22,7 @@ git clone https://github.com/BornfreeYan/dsh-baton
 - 只做一次性任务，没有重复规则。
 - 提醒只在页面开着时弹。
 - 已完成是终态，不能撤销。
-- 周 / 月视图与拖动改期还没做（列表是第一刀）。
+- 视图有列表 / 周 / 月；周和月能拖动改期，但还不能拉出一格新建。
 - 界面浅色 / 深色跟随宿主主题。
 
 详细说明见 [docs/DETAIL.md](docs/DETAIL.md)，决策记录见 [docs/prd.md](docs/prd.md)。

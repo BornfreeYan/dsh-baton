@@ -89,6 +89,14 @@ window.__ModuleLoader__.load({
         modeAuto: '代干',
         today: '今天',
         tomorrow: '明天',
+        viewList: '列表',
+        viewWeek: '周',
+        viewMonth: '月',
+        weekDays: ['一', '二', '三', '四', '五', '六', '日'],
+        prev: '上一页',
+        next: '下一页',
+        thisWeek: '今天',
+        dragHint: '拖动任务块改时间',
         detailContent: '内容（发给 agent 的指令）',
         detailNone: '（没有填内容）',
         detailStart: '开始',
@@ -193,6 +201,14 @@ window.__ModuleLoader__.load({
         modeAuto: 'Delegate',
         today: 'Today',
         tomorrow: 'Tomorrow',
+        viewList: 'List',
+        viewWeek: 'Week',
+        viewMonth: 'Month',
+        weekDays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+        prev: 'Previous',
+        next: 'Next',
+        thisWeek: 'Today',
+        dragHint: 'Drag a block to reschedule',
         detailContent: 'Content (instruction for the agent)',
         detailNone: '(no content)',
         detailStart: 'Start',
@@ -442,7 +458,16 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * @param {string | null | undefined} iso - instant.
+     * @param {number} ms - epoch ms.
+     * @returns {string} `HH:mm`.
+     */
+    function clockMs(ms) {
+      const date = new Date(ms)
+      return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+    }
+
+    /**
+     * @param {string} iso - instant.
      * @returns {string} `HH:mm`.
      */
     function formatClock(iso) {
@@ -699,6 +724,60 @@ select.bt-input{height:32px}
 .bt-reminder .bt-acts button{flex:1;height:27px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-toast-label,inherit);font:inherit;font-size:12px;cursor:pointer}
 .bt-reminder .bt-acts button.main{background:var(--dsw-alias-toast-action,var(--dsw-alias-button-primary-fill));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
 .bt-loading{color:var(--dsw-alias-label-tertiary);font-size:12px;padding:40px 0;text-align:center}
+.bt-col{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0}
+.bt-top{width:100%;max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px)}
+.bt-views{display:flex;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:2px}
+.bt-views button{height:24px;padding:0 11px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.bt-views button.on{background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-primary)}
+.bt-row{--bt-row-bg:var(--dsw-alias-bg-base)}
+.bt-row:hover{--bt-row-bg:var(--dsw-alias-interactive-bg-hover)}
+.bt-row.sel{--bt-row-bg:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}
+.bt-gutter{position:relative}
+.bt-gutter::before{content:"";position:absolute;left:12px;top:0;bottom:0;width:1px;background:var(--dsw-alias-border-l2);opacity:.8}
+.bt-row.first .bt-gutter::before{top:50%}
+.bt-row.last .bt-gutter::before{bottom:50%}
+.bt-dot{position:relative;z-index:1;box-shadow:0 0 0 3px var(--bt-row-bg,var(--dsw-alias-bg-base))}
+.bt-dot.running{box-shadow:0 0 0 3px var(--bt-row-bg),0 0 0 6px rgba(77,107,254,.16)}
+.bt-cal{width:100%;max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px) 48px}
+.bt-calbar{display:flex;align-items:center;gap:6px;padding:2px 0 10px;position:sticky;top:0;z-index:7;background:var(--dsw-alias-bg-base)}
+.bt-calbar .bt-caltitle{color:var(--dsw-alias-label-secondary);font-size:12px;margin-left:4px}
+.bt-wk-grid{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));border-top:1px solid var(--dsw-alias-border-l1)}
+.bt-wk-head{position:sticky;top:42px;z-index:6;background:var(--dsw-alias-bg-base);border-bottom:1px solid var(--dsw-alias-border-l1)}
+.bt-mo-head{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-bottom:1px solid var(--dsw-alias-border-l1);position:sticky;top:42px;z-index:6;background:var(--dsw-alias-bg-base)}
+.bt-wk-hd{padding:7px 8px;font-size:11px;color:var(--dsw-alias-label-tertiary);border-left:1px solid var(--dsw-alias-border-l1)}
+.bt-wk-hd span{display:block;font-size:14px;color:var(--dsw-alias-label-secondary);margin-top:2px}
+.bt-wk-hd.today span{color:var(--dsw-alias-brand-primary);font-weight:600}
+.bt-wk-hours{position:relative}
+.bt-wk-hour{height:52px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:10px;color:var(--dsw-alias-label-tertiary);padding:2px 6px 0;text-align:right}
+.bt-wk-day{position:relative;border-left:1px solid var(--dsw-alias-border-l1);min-height:100%}
+.bt-wk-day.today{background:var(--dsw-alias-interactive-bg-hover)}
+.bt-blk{position:absolute;left:2px;right:2px;border-radius:6px;overflow:hidden;padding:3px 6px;font-size:11px;line-height:1.35;cursor:grab;border-left:3px solid var(--dsw-alias-brand-primary);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l1)}
+.bt-blk:active{cursor:grabbing}
+.bt-blk .bt-bt{color:var(--dsw-alias-label-primary);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bt-blk .bt-bs{color:var(--dsw-alias-label-tertiary);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bt-blk.fixed{height:26px}
+.bt-blk.done{opacity:.45}
+.bt-blk .bt-rh{position:absolute;left:0;right:0;height:6px;z-index:2;cursor:ns-resize}
+.bt-blk .bt-rh.t{top:0}
+.bt-blk .bt-rh.b{bottom:0}
+.bt-blk .bt-rh::after{content:"";position:absolute;left:50%;margin-left:-14px;width:28px;height:2px;border-radius:1px;background:var(--dsw-alias-label-tertiary);top:2px;opacity:0;transition:opacity .12s}
+.bt-blk:hover .bt-rh::after{opacity:.8}
+.bt-nowline{position:absolute;left:56px;right:0;height:0;border-top:1px solid var(--dsw-alias-state-error-primary,#e5564b);z-index:3;pointer-events:none}
+.bt-nowline span{position:absolute;left:-4px;top:-4px;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-error-primary,#e5564b)}
+.bt-mo-head div{padding:7px 8px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.bt-mo-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-left:1px solid var(--dsw-alias-border-l1)}
+.bt-mo-cell{border-bottom:1px solid var(--dsw-alias-border-l1);border-right:1px solid var(--dsw-alias-border-l1);min-height:126px;display:flex;flex-direction:column;min-width:0}
+.bt-mo-cell.dim{background:var(--dsw-alias-bg-layer-1)}
+.bt-mo-cell.today{background:var(--dsw-alias-interactive-bg-hover)}
+.bt-mo-cell.over{box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}
+.bt-mo-dn{padding:4px 6px 2px;font-size:11px;color:var(--dsw-alias-label-secondary);flex:0 0 auto}
+.bt-mo-cell.dim .bt-mo-dn{color:var(--dsw-alias-label-tertiary);opacity:.7}
+.bt-mo-cell.today .bt-mo-dn{color:var(--dsw-alias-brand-primary);font-weight:600}
+.bt-mo-list{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 4px 4px;scrollbar-width:thin}
+.bt-mo-item{display:flex;align-items:center;gap:5px;padding:1px 5px;margin-bottom:2px;border-radius:5px;font-size:11px;color:var(--dsw-alias-label-primary);cursor:grab;border-left:2px solid var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.bt-mo-item span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bt-mo-item.done{opacity:.45}
+.bt-ghost{position:fixed;z-index:99;pointer-events:none;opacity:.92;box-shadow:0 10px 24px rgba(0,0,0,.35);border-radius:5px;padding:2px 6px;font-size:11px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-overlay));color:var(--dsw-alias-label-primary);border-left:2px solid var(--dsw-alias-brand-primary)}
 `
 
     /* ------------------------------------------------------------ components */
@@ -950,6 +1029,302 @@ select.bt-input{height:32px}
       error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px' } }, error) : null)
     }
 
+    /* ---------------------------------------------------------------- calendar */
+
+    const HOUR_H = 52
+    const DAY_MS = 86400000
+    const MIN_DROP = 5
+
+    /**
+     * Project one task through an in-flight drag.
+     * @param {Record<string, any>} task - the task.
+     * @param {{ mode: string, deltaMin: number, dayDelta: number } | null} drag - drag state for this task, or null.
+     * @returns {{ start: number, end: number | null }} epoch-ms bounds.
+     */
+    function projectDrag(task, drag) {
+      const start0 = Date.parse(task.startAt)
+      const end0 = task.endAt ? Date.parse(task.endAt) : null
+      if (drag === null) return { start: start0, end: end0 }
+      const deltaMs = drag.deltaMin * 60000 + drag.dayDelta * DAY_MS
+      if (drag.mode === 'move') {
+        return { start: start0 + deltaMs, end: end0 === null ? null : end0 + deltaMs }
+      }
+      if (drag.mode === 'top') {
+        const end = end0 === null ? start0 + 30 * 60000 : end0
+        const start = Math.min(start0 + deltaMs, end - MIN_DROP * 60000)
+        return { start, end: end0 === null ? end : end0 }
+      }
+      const end = (end0 === null ? start0 + 30 * 60000 : end0) + drag.deltaMin * 60000
+      return { start: start0, end: Math.max(end, start0 + MIN_DROP * 60000) }
+    }
+
+    /**
+     * Minutes from local midnight.
+     * @param {number} ms - epoch ms.
+     * @returns {number} minutes.
+     */
+    function minutesOfDay(ms) {
+      const date = new Date(ms)
+      return date.getHours() * 60 + date.getMinutes()
+    }
+
+    /**
+     * Start-of-day key for an instant.
+     * @param {number} ms - epoch ms.
+     * @returns {number} local midnight.
+     */
+    function dayKey(ms) { return startOfDay(new Date(ms)).getTime() }
+
+    /**
+     * Week grid with drag-to-move and drag-edge-to-resize.
+     * @param {{ tasks: any[], categoryOf: Function, now: number, onOpen: Function, onChange: Function }} props - props.
+     * @returns {any} element.
+     */
+    function WeekView(props) {
+      const { tasks, categoryOf, now, onOpen, onChange } = props
+      const [offset, setOffset] = useState(0)
+      const [drag, setDrag] = useState(null)
+
+      const todayStart = dayKey(now)
+      const mondayStart = todayStart - ((new Date(todayStart).getDay() + 6) % 7) * DAY_MS + offset * 7 * DAY_MS
+      const days = []
+      for (let index = 0; index < 7; index += 1) days.push(mondayStart + index * DAY_MS)
+      const weekEnd = mondayStart + 7 * DAY_MS
+      const dayCount = 24
+
+      const beginDrag = (event, task, mode) => {
+        if (event.button !== 0 || task.status === 'done') return
+        event.preventDefault()
+        event.stopPropagation()
+        const startX = event.clientX
+        const startY = event.clientY
+        const baseDay = dayKey(Date.parse(task.startAt))
+        let moved = false
+
+        const readDayDelta = (clientX, clientY) => {
+          const under = document.elementFromPoint(clientX, clientY)
+          const column = under && under.closest ? under.closest('[data-day]') : null
+          if (column === null) return drag === null ? 0 : drag.dayDelta
+          return Math.round((dayKey(Number(column.getAttribute('data-day'))) - baseDay) / DAY_MS)
+        }
+
+        const onMove = moveEvent => {
+          const dy = moveEvent.clientY - startY
+          const dx = moveEvent.clientX - startX
+          if (!moved && Math.abs(dy) < 6 && Math.abs(dx) < 6) return
+          moved = true
+          const step = moveEvent.altKey ? 1 : 5
+          const deltaMin = Math.round((dy * (60 / HOUR_H)) / step) * step
+          const dayDelta = mode === 'move' ? readDayDelta(moveEvent.clientX, moveEvent.clientY) : 0
+          setDrag({ id: task.id, mode, deltaMin, dayDelta })
+        }
+
+        const onUp = upEvent => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          setDrag(null)
+          if (!moved) {
+            onOpen(task.id)
+            return
+          }
+          const step = upEvent.altKey ? 1 : 5
+          const deltaMin = Math.round(((upEvent.clientY - startY) * (60 / HOUR_H)) / step) * step
+          const dayDelta = mode === 'move' ? readDayDelta(upEvent.clientX, upEvent.clientY) : 0
+          if (deltaMin === 0 && dayDelta === 0) return
+          const next = projectDrag(task, { mode, deltaMin, dayDelta })
+          const before = Date.parse(task.startAt)
+          const beforeEnd = task.endAt ? Date.parse(task.endAt) : null
+          if (next.start === before && next.end === beforeEnd) return
+          onChange(task.id, {
+            startAt: new Date(next.start).toISOString(),
+            endAt: next.end === null ? null : new Date(next.end).toISOString(),
+          })
+        }
+
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
+      }
+
+      const blocksOf = dayMs => {
+        const list = []
+        for (const task of tasks) {
+          const own = drag !== null && drag.id === task.id ? drag : null
+          const bounds = projectDrag(task, own)
+          if (dayKey(bounds.start) !== dayMs) continue
+          const startMin = minutesOfDay(bounds.start)
+          const endMin = bounds.end === null ? startMin + 30 : minutesOfDay(bounds.end) + (dayKey(bounds.end) - dayKey(bounds.start)) / 60000
+          list.push({ task, startMin, durationMin: Math.max(MIN_DROP, endMin - startMin), dragging: own !== null })
+        }
+        return list
+      }
+
+      const nowMinutes = minutesOfDay(now)
+      const showNow = todayStart >= mondayStart && todayStart < weekEnd
+
+      const nav = h('div', { className: 'bt-calbar' },
+        h('button', { className: 'bt-btn', onClick: () => setOffset(0) }, t('thisWeek')),
+        h('button', { className: 'bt-btn', onClick: () => setOffset(current => current - 1), title: t('prev') }, '‹'),
+        h('button', { className: 'bt-btn', onClick: () => setOffset(current => current + 1), title: t('next') }, '›'),
+        h('span', { className: 'bt-caltitle' },
+          `${new Date(mondayStart).getFullYear()}年${new Date(mondayStart).getMonth() + 1}月${new Date(mondayStart).getDate()}日 – `
+          + `${new Date(weekEnd - DAY_MS).getMonth() + 1}月${new Date(weekEnd - DAY_MS).getDate()}日`))
+
+      const head = h('div', { className: 'bt-wk-grid bt-wk-head' },
+        h('div', { className: 'bt-wk-hd' }, ''),
+        days.map(day => h('div', {
+          key: day,
+          className: 'bt-wk-hd' + (dayKey(day) === todayStart ? ' today' : ''),
+        }, `周${t('weekDays')[(new Date(day).getDay() + 6) % 7]}`, h('span', null, new Date(day).getDate()))))
+
+      const hours = h('div', { className: 'bt-wk-hours' },
+        Array.from({ length: dayCount }, (unused, hour) => h('div', { key: hour, className: 'bt-wk-hour' }, `${pad2(hour)}:00`)))
+
+      const columns = days.map(day => h('div', {
+        key: day,
+        'data-day': day,
+        className: 'bt-wk-day' + (dayKey(day) === todayStart ? ' today' : ''),
+        style: { height: `${dayCount * HOUR_H}px` },
+      }, blocksOf(day).map(block => {
+        const category = categoryOf(block.task.categoryId)
+        const top = (block.startMin / 60) * HOUR_H
+        const height = Math.max(22, (block.durationMin / 60) * HOUR_H)
+        const compact = height < 34
+        const startInstant = day + block.startMin * 60000
+        const endInstant = startInstant + block.durationMin * 60000
+        const label = block.task.endAt === null && block.durationMin === 30
+          ? clockMs(startInstant)
+          : `${clockMs(startInstant)}–${clockMs(endInstant)}`
+        return h('div', {
+          key: block.task.id,
+          className: 'bt-blk' + (block.task.endAt === null ? ' fixed' : '') + (block.task.status === 'done' ? ' done' : '') + (block.dragging ? ' dragging' : ''),
+          style: {
+            top: `${top}px`,
+            height: `${height}px`,
+            borderLeftColor: category.color,
+            background: `color-mix(in srgb, ${category.color} 14%, transparent)`,
+          },
+          title: `${block.task.title}\n${label}`,
+          onPointerDown: event => beginDrag(event, block.task, 'move'),
+        },
+        h('div', { className: 'bt-rh t', onPointerDown: event => beginDrag(event, block.task, 'top') }),
+        compact
+          ? h('div', { className: 'bt-bt' }, h('span', { className: 'bt-bs', style: { display: 'inline' } }, label + ' '), block.task.title)
+          : h('div', null,
+            h('div', { className: 'bt-bt' }, block.task.title),
+            h('div', { className: 'bt-bs' }, label)),
+        h('div', { className: 'bt-rh b', onPointerDown: event => beginDrag(event, block.task, 'bottom') }))
+      })))
+
+      return h('div', { className: 'bt-cal' },
+        nav,
+        h('div', { style: { position: 'relative' } },
+          head,
+          h('div', { className: 'bt-wk-grid' },
+            hours,
+            columns),
+          showNow
+            ? h('div', { className: 'bt-nowline', style: { top: `${54 + (nowMinutes / 60) * HOUR_H}px` } }, h('span', null))
+            : null))
+    }
+
+    /**
+     * Month grid; a task moves to another day by dragging it there.
+     * @param {{ tasks: any[], categoryOf: Function, now: number, onOpen: Function, onChange: Function }} props - props.
+     * @returns {any} element.
+     */
+    function MonthView(props) {
+      const { tasks, categoryOf, now, onOpen, onChange } = props
+      const [offset, setOffset] = useState(0)
+      const [overKey, setOverKey] = useState(null)
+      const [ghost, setGhost] = useState(null)
+
+      const base = new Date(now)
+      const first = new Date(base.getFullYear(), base.getMonth() + offset, 1)
+      const start = dayKey(first.getTime()) - ((first.getDay() + 6) % 7) * DAY_MS
+      const todayKey = dayKey(now)
+      const cells = []
+      for (let index = 0; index < 42; index += 1) cells.push(start + index * DAY_MS)
+
+      const beginDrag = (event, task) => {
+        if (event.button !== 0 || task.status === 'done') return
+        event.preventDefault()
+        event.stopPropagation()
+        const startX = event.clientX
+        const startY = event.clientY
+        let moved = false
+        const baseDay = dayKey(Date.parse(task.startAt))
+
+        const onMove = moveEvent => {
+          if (!moved && Math.abs(moveEvent.clientY - startY) < 5 && Math.abs(moveEvent.clientX - startX) < 5) return
+          moved = true
+          setGhost({ title: task.title, x: moveEvent.clientX, y: moveEvent.clientY, color: categoryOf(task.categoryId).color })
+          const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          const cell = under && under.closest ? under.closest('[data-cell]') : null
+          setOverKey(cell === null ? null : Number(cell.getAttribute('data-cell')))
+        }
+
+        const onUp = upEvent => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          setGhost(null)
+          setOverKey(null)
+          if (!moved) {
+            onOpen(task.id)
+            return
+          }
+          const under = document.elementFromPoint(upEvent.clientX, upEvent.clientY)
+          const cell = under && under.closest ? under.closest('[data-cell]') : null
+          if (cell === null) return
+          const target = dayKey(Number(cell.getAttribute('data-cell')))
+          if (target === baseDay) return
+          const startMs = Date.parse(task.startAt)
+          const endMs = task.endAt ? Date.parse(task.endAt) : null
+          const shift = target - baseDay
+          onChange(task.id, {
+            startAt: new Date(startMs + shift).toISOString(),
+            endAt: endMs === null ? null : new Date(endMs + shift).toISOString(),
+          })
+        }
+
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
+      }
+
+      const tasksOf = dayMs => tasks.filter(task => dayKey(Date.parse(task.startAt)) === dayMs)
+
+      const nav = h('div', { className: 'bt-calbar' },
+        h('button', { className: 'bt-btn', onClick: () => setOffset(0) }, t('thisWeek')),
+        h('button', { className: 'bt-btn', onClick: () => setOffset(current => current - 1), title: t('prev') }, '‹'),
+        h('button', { className: 'bt-btn', onClick: () => setOffset(current => current + 1), title: t('next') }, '›'),
+        h('span', { className: 'bt-caltitle' }, `${first.getFullYear()}年${first.getMonth() + 1}月`))
+
+      return h('div', { className: 'bt-cal' },
+        nav,
+        h('div', { className: 'bt-mo-head' }, t('weekDays').map((label, index) => h('div', { key: index }, `周${label}`))),
+        h('div', { className: 'bt-mo-grid' }, cells.map(day => {
+          const inMonth = new Date(day).getMonth() === first.getMonth()
+          const isToday = day === todayKey
+          const list = tasksOf(day)
+          return h('div', {
+            key: day,
+            'data-cell': day,
+            className: 'bt-mo-cell' + (inMonth ? '' : ' dim') + (isToday ? ' today' : '') + (overKey === day ? ' over' : ''),
+          },
+          h('div', { className: 'bt-mo-dn' }, new Date(day).getDate() === 1 ? `${new Date(day).getMonth() + 1}月1日` : new Date(day).getDate()),
+          h('div', { className: 'bt-mo-list' }, list.map(task => h('div', {
+            key: task.id,
+            className: 'bt-mo-item' + (task.status === 'done' ? ' done' : ''),
+            style: { borderLeftColor: categoryOf(task.categoryId).color },
+            title: `${formatClock(task.startAt)} ${task.title}`,
+            onPointerDown: event => beginDrag(event, task),
+          }, h('span', null, `${formatClock(task.startAt)} ${task.title}`)))))
+        })),
+        ghost === null ? null : h('div', {
+          className: 'bt-ghost',
+          style: { left: `${ghost.x + 12}px`, top: `${ghost.y + 10}px`, borderLeftColor: ghost.color },
+        }, ghost.title))
+    }
+
     /**
      * The board page.
      * @returns {any} element.
@@ -959,6 +1334,7 @@ select.bt-input{height:32px}
       const [now, setNow] = useState(() => Date.now())
       const [view, setView] = useState({ status: 'open', range: 'all' })
       const [sort, setSort] = useState('start-asc')
+      const [viewMode, setViewMode] = useState('list')
       const [selectedId, setSelectedId] = useState(null)
       const [columns, setColumns] = useState(() => {
         const stored = readLocal(STORE_COLUMNS, null)
@@ -1038,8 +1414,11 @@ select.bt-input{height:32px}
         writeLocal(STORE_SUMMARY, value)
       }, [])
 
-      const commitTitle = useCallback(async (task, value) => {
-        setEditing(null)
+      const patchTask = useCallback(async (id, patch) => {
+        await operate({ op: 'task.update', id, patch })
+      }, [operate])
+
+      const commitTitle = useCallback(async (task, value) => {        setEditing(null)
         const title = value.trim()
         if (title.length === 0 || title === task.title) return
         await operate({ op: 'task.update', id: task.id, patch: { title } })
@@ -1132,152 +1511,196 @@ select.bt-input{height:32px}
 
       const popoverTask = popover === null ? null : tasks.find(task => task.id === popover.taskId) || null
 
+      const headEl = h('div', { className: 'bt-head' },
+        h('h1', null, t('title')),
+        h('span', { className: 'bt-count' }, snapshot.loaded ? `${rows.length} / ${tasks.length}` : t('loading')),
+        h('span', { className: 'bt-grow' }),
+        h('button', { className: 'bt-btn primary', onClick: () => setDialog({ kind: 'create' }) }, t('newTask')))
+
+      const toolbarEl = h('div', { className: 'bt-toolbar' },
+        h('div', { className: 'bt-views' },
+          [['list', t('viewList')], ['week', t('viewWeek')], ['month', t('viewMonth')]].map(([value, label]) => h('button', {
+            key: value,
+            className: viewMode === value ? 'on' : '',
+            onClick: () => setViewMode(value),
+          }, label))),
+        h('span', { className: 'bt-vsep' }),
+        h('button', {
+          className: 'bt-btn' + (view.status === 'open' ? '' : ' on'),
+          onClick: event => openPopover('filterStatus', event),
+        }, `${t('filterStatus')} · ${statusFilterWord(view.status)}`),
+        viewMode === 'list'
+          ? h('button', {
+            className: 'bt-btn' + (view.range === 'all' ? '' : ' on'),
+            onClick: event => openPopover('filterRange', event),
+          }, `${t('filterRange')} · ${rangeWord(view.range)}`)
+          : null,
+        viewMode === 'list'
+          ? h('button', {
+            className: 'bt-btn' + (sort === 'start-asc' ? '' : ' on'),
+            onClick: event => openPopover('sort', event),
+          }, `${t('sort')} · ${sortWord(sort)}`)
+          : null,
+        h('span', { className: 'bt-vsep' }),
+        viewMode === 'list'
+          ? h('button', { className: 'bt-btn', onClick: event => openPopover('columns', event) }, `${t('columns')} ▾`)
+          : null,
+        h('button', { className: 'bt-btn', onClick: event => openPopover('categories', event) }, `${t('categories')} ▾`),
+        h('span', { className: 'bt-grow' }),
+        typeof Notification !== 'undefined' && Notification.permission !== 'granted'
+          ? h('button', {
+            className: 'bt-btn',
+            onClick: () => { void Notification.requestPermission().then(permission => { if (permission !== 'granted') fail(t('notifyDenied')) }) },
+          }, t('askNotify'))
+          : null)
+
+      const listBody = snapshot.error !== null
+        ? h('div', { className: 'bt-empty' },
+          snapshot.error,
+          h('div', null, h('button', {
+            className: 'bt-btn',
+            onClick: () => {
+              void apiLoad()
+                .then(payload => board.merge({ ...payload, loaded: true, error: null }))
+                .catch(failure => board.merge({ error: String(failure.message || failure) }))
+            },
+          }, t('retry'))))
+        : rows.length === 0
+          ? h('div', { className: 'bt-empty' },
+            snapshot.loaded ? t('empty') : t('loading'),
+            snapshot.loaded ? h('div', null, t('emptyHint')) : null)
+          : h('div', { className: 'bt-list' },
+            h('div', { className: 'bt-headrow' },
+              h('div', { className: 'bt-gutter' }),
+              visibleColumns.map(column => h('div', {
+                key: column.key,
+                className: 'bt-cell ' + column.flex,
+              }, t(column.label)))),
+            rows.map((task, index) => {
+              const status = effectiveStatus(task, now)
+              return h('div', {
+                key: task.id,
+                className: 'bt-row'
+                  + (task.status === 'done' ? ' done' : '')
+                  + (selectedId === task.id ? ' sel' : '')
+                  + (index === 0 ? ' first' : '')
+                  + (index === rows.length - 1 ? ' last' : ''),
+                role: 'button',
+                tabIndex: 0,
+                'aria-label': task.title,
+                onClick: event => {
+                  if (event.target.closest('.bt-ed')) return
+                  setSelectedId(task.id)
+                },
+                onKeyDown: event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    setSelectedId(task.id)
+                  }
+                },
+              },
+              h('div', { className: 'bt-gutter' },
+                h('span', {
+                  className: 'bt-dot ' + status,
+                  title: statusWord(status),
+                  onClick: event => openPopover('status', event, task.id),
+                })),
+              visibleColumns.map(column => {
+                if (column.key === 'task') {
+                  return h('div', { key: 'task', className: 'bt-cell task' },
+                    editing !== null && editing.id === task.id
+                      ? h('input', {
+                        autoFocus: true,
+                        defaultValue: task.title,
+                        onClick: event => event.stopPropagation(),
+                        onKeyDown: event => {
+                          if (event.key === 'Enter') { void commitTitle(task, event.currentTarget.value) }
+                          if (event.key === 'Escape') setEditing(null)
+                        },
+                        onBlur: event => { void commitTitle(task, event.currentTarget.value) },
+                      })
+                      : h('span', {
+                        className: 'bt-tt',
+                        onClick: event => { event.stopPropagation(); setEditing({ id: task.id }) },
+                      }, task.title),
+                    showSummary && task.prompt
+                      ? h('span', { className: 'bt-sub', title: task.prompt }, task.prompt)
+                      : null,
+                    (task.repair || []).length > 0 ? h('span', null, h(RepairBadge, { task })) : null)
+                }
+                return h('div', {
+                  key: column.key,
+                  className: 'bt-cell ' + column.flex,
+                }, cellText(task, column.key))
+              }))
+            }))
+
+      const calendarTasks = tasks.filter(task => {
+        if (view.status === 'all') return true
+        if (view.status === 'open') return effectiveStatus(task, now) !== 'done'
+        if (view.status === 'expired') return effectiveStatus(task, now) === 'expired'
+        return effectiveStatus(task, now) === view.status
+      })
+
+      const bodyEl = viewMode === 'list'
+        ? h('div', { className: 'bt-inner' }, listBody)
+        : viewMode === 'week'
+          ? h(WeekView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
+          : h(MonthView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
+
+      const detailEl = selected === null ? null : h('aside', { className: 'bt-detail' },
+        h('div', { className: 'bt-detail-inner' },
+          h('div', { className: 'bt-dhead' },
+            h('h2', null, selected.title),
+            h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
+          h('div', { className: 'bt-state' },
+            h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) }),
+            statusWord(effectiveStatus(selected, now)),
+            effectiveStatus(selected, now) === 'expired' ? h('span', { className: 'bt-hint' }, '· ' + t('expiredHint')) : null,
+            (selected.repair || []).length > 0 ? h(RepairBadge, { task: selected }) : null),
+          h('div', { className: 'bt-hint' }, t('detailContent')),
+          h('div', { className: 'bt-prompt' }, selected.prompt || t('detailNone')),
+          h('dl', { className: 'bt-kv' },
+            h('dt', null, t('detailStart')),
+            h('dd', null, formatWhen(selected.startAt, now)),
+            h('dt', null, t('detailEnd')),
+            h('dd', null, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset')),
+            h('dt', null, t('detailCategory')),
+            h('dd', null, h('span', { className: 'bt-swatch', style: { background: categoryOf(selected.categoryId).color } }), categoryOf(selected.categoryId).name),
+            h('dt', null, t('detailWorkspace')),
+            h('dd', null, (() => {
+              const workspace = workspaces.find(row => row.id === selected.workspaceId)
+              if (workspace !== undefined) return workspace.title
+              return selected.execMode === 'auto' ? `${t('detailNoWorkspace')} · ${t('autoNoWorkspace')}` : t('detailNoWorkspace')
+            })()),
+            h('dt', null, t('detailMode')),
+            h('dd', null, selected.execMode === 'auto' ? t('modeAuto') : t('modeNotify'))),
+          h('div', { className: 'bt-actions' },
+            selected.status === 'done'
+              ? null
+              : h('button', {
+                className: 'bt-btn',
+                disabled: busy || selected.status === 'running',
+                onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'running' }) },
+              }, t('start')),
+            selected.status === 'done'
+              ? null
+              : h('button', {
+                className: 'bt-btn',
+                disabled: busy,
+                onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'done' }) },
+              }, t('done')),
+            h('button', {
+              className: 'bt-btn danger',
+              onClick: () => setDialog({ kind: 'delete', task: selected }),
+            }, t('delete')))))
+
       return h('div', { className: 'bt-page' },
         h('div', { className: 'bt-main' },
-          h('div', { className: 'bt-scroll' },
-            h('div', { className: 'bt-inner' },
-              h('div', { className: 'bt-head' },
-                h('h1', null, t('title')),
-                h('span', { className: 'bt-count' }, snapshot.loaded ? `${rows.length} / ${tasks.length}` : t('loading')),
-                h('span', { className: 'bt-grow' }),
-                h('button', {
-                  className: 'bt-btn primary',
-                  onClick: () => setDialog({ kind: 'create' }),
-                }, t('newTask'))),
-              h('div', { className: 'bt-toolbar' },
-                h('button', {
-                  className: 'bt-btn' + (view.status === 'open' ? '' : ' on'),
-                  onClick: event => openPopover('filterStatus', event),
-                }, `${t('filterStatus')} · ${statusFilterWord(view.status)}`),
-                h('button', {
-                  className: 'bt-btn' + (view.range === 'all' ? '' : ' on'),
-                  onClick: event => openPopover('filterRange', event),
-                }, `${t('filterRange')} · ${rangeWord(view.range)}`),
-                h('button', {
-                  className: 'bt-btn' + (sort === 'start-asc' ? '' : ' on'),
-                  onClick: event => openPopover('sort', event),
-                }, `${t('sort')} · ${sortWord(sort)}`),
-                h('span', { className: 'bt-vsep' }),
-                h('button', { className: 'bt-btn', onClick: event => openPopover('columns', event) }, `${t('columns')} ▾`),
-                h('button', { className: 'bt-btn', onClick: event => openPopover('categories', event) }, `${t('categories')} ▾`),
-                h('span', { className: 'bt-grow' }),
-                typeof Notification !== 'undefined' && Notification.permission !== 'granted'
-                  ? h('button', {
-                    className: 'bt-btn',
-                    onClick: () => { void Notification.requestPermission().then(permission => { if (permission !== 'granted') fail(t('notifyDenied')) }) },
-                  }, t('askNotify'))
-                  : null),
-              snapshot.error !== null
-                ? h('div', { className: 'bt-empty' }, snapshot.error, h('div', null, h('button', { className: 'bt-btn', onClick: () => { void apiLoad().then(payload => board.merge({ ...payload, loaded: true, error: null })).catch(failure => board.merge({ error: String(failure.message || failure) })) } }, t('retry'))))
-                : rows.length === 0
-                  ? h('div', { className: 'bt-empty' }, snapshot.loaded ? t('empty') : t('loading'), snapshot.loaded ? h('div', null, t('emptyHint')) : null)
-                  : h('div', { className: 'bt-list' },
-                    h('div', { className: 'bt-headrow' },
-                      h('div', { className: 'bt-gutter' }),
-                      visibleColumns.map(column => h('div', {
-                        key: column.key,
-                        className: 'bt-cell ' + column.flex,
-                      }, t(column.label)))),
-                    rows.map(task => {
-                      const status = effectiveStatus(task, now)
-                      return h('div', {
-                        key: task.id,
-                        className: 'bt-row' + (task.status === 'done' ? ' done' : '') + (selectedId === task.id ? ' sel' : ''),
-                        role: 'button',
-                        tabIndex: 0,
-                        'aria-label': task.title,
-                        onClick: event => {
-                          if (event.target.closest('.bt-ed')) return
-                          setSelectedId(task.id)
-                        },
-                        onKeyDown: event => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            setSelectedId(task.id)
-                          }
-                        },
-                      },
-                      h('div', { className: 'bt-gutter' },
-                        h('span', {
-                          className: 'bt-dot ' + status,
-                          title: statusWord(status),
-                          onClick: event => openPopover('status', event, task.id),
-                        })),
-                      visibleColumns.map(column => {
-                        if (column.key === 'task') {
-                          return h('div', { key: 'task', className: 'bt-cell task' },
-                            editing !== null && editing.id === task.id
-                              ? h('input', {
-                                autoFocus: true,
-                                defaultValue: task.title,
-                                onClick: event => event.stopPropagation(),
-                                onKeyDown: event => {
-                                  if (event.key === 'Enter') { void commitTitle(task, event.currentTarget.value) }
-                                  if (event.key === 'Escape') setEditing(null)
-                                },
-                                onBlur: event => { void commitTitle(task, event.currentTarget.value) },
-                              })
-                              : h('span', {
-                                className: 'bt-tt',
-                                onClick: event => { event.stopPropagation(); setEditing({ id: task.id }) },
-                              }, task.title),
-                            showSummary && task.prompt
-                              ? h('span', { className: 'bt-sub', title: task.prompt }, task.prompt)
-                              : null,
-                            (task.repair || []).length > 0 ? h('span', null, h(RepairBadge, { task })) : null)
-                        }
-                        return h('div', {
-                          key: column.key,
-                          className: 'bt-cell ' + column.flex,
-                        }, cellText(task, column.key))
-                      }))
-                    })))),
-          selected === null ? null : h('aside', { className: 'bt-detail' },
-            h('div', { className: 'bt-detail-inner' },
-              h('div', { className: 'bt-dhead' },
-                h('h2', null, selected.title),
-                h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
-              h('div', { className: 'bt-state' },
-                h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) }),
-                statusWord(effectiveStatus(selected, now)),
-                effectiveStatus(selected, now) === 'expired' ? h('span', { className: 'bt-hint' }, '· ' + t('expiredHint')) : null,
-                (selected.repair || []).length > 0 ? h(RepairBadge, { task: selected }) : null),
-              h('div', { className: 'bt-hint' }, t('detailContent')),
-              h('div', { className: 'bt-prompt' }, selected.prompt || t('detailNone')),
-              h('dl', { className: 'bt-kv' },
-                h('dt', null, t('detailStart')),
-                h('dd', null, formatWhen(selected.startAt, now)),
-                h('dt', null, t('detailEnd')),
-                h('dd', null, selected.endAt ? formatWhen(selected.endAt, now) : t('detailUnset')),
-                h('dt', null, t('detailCategory')),
-                h('dd', null, h('span', { className: 'bt-swatch', style: { background: categoryOf(selected.categoryId).color } }), categoryOf(selected.categoryId).name),
-                h('dt', null, t('detailWorkspace')),
-                h('dd', null, (() => {
-                  const workspace = workspaces.find(row => row.id === selected.workspaceId)
-                  if (workspace !== undefined) return workspace.title
-                  return selected.execMode === 'auto' ? `${t('detailNoWorkspace')} · ${t('autoNoWorkspace')}` : t('detailNoWorkspace')
-                })()),
-                h('dt', null, t('detailMode')),
-                h('dd', null, selected.execMode === 'auto' ? t('modeAuto') : t('modeNotify'))),
-              h('div', { className: 'bt-actions' },
-                selected.status === 'done'
-                  ? null
-                  : h('button', {
-                    className: 'bt-btn',
-                    disabled: busy || selected.status === 'running',
-                    onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'running' }) },
-                  }, t('start')),
-                selected.status === 'done'
-                  ? null
-                  : h('button', {
-                    className: 'bt-btn',
-                    disabled: busy,
-                    onClick: () => { void operate({ op: 'task.status', id: selected.id, status: 'done' }) },
-                  }, t('done')),
-                h('button', {
-                  className: 'bt-btn danger',
-                  onClick: () => setDialog({ kind: 'delete', task: selected }),
-                }, t('delete')))))),
+          h('div', { className: 'bt-col' },
+            h('div', { className: 'bt-top' }, headEl, toolbarEl),
+            h('div', { className: 'bt-scroll' }, bodyEl)),
+          detailEl),
         popover === null ? null : h(Popover, {
           anchor: popover.anchor,
           onClose: closePopover,
