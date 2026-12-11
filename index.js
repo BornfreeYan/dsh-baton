@@ -940,7 +940,7 @@ export async function apply(ctx) {
       mode: task.execMode,
       category: category?.name ?? '未分类',
       workspace: workspace?.title ?? '',
-      expired: task.status === 'pending' && deadlineOf(task).getTime() < Date.now(),
+      expired: task.status !== 'done' && deadlineOf(task).getTime() < Date.now(),
     }
   }
 
@@ -1098,7 +1098,7 @@ export async function apply(ctx) {
       const weekStart = new Date(today)
       weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
       const rows = [...tasks.entries()].map(([, value]) => value).filter(task => {
-        const expired = task.status === 'pending' && deadlineOf(task).getTime() < now
+        const expired = task.status !== 'done' && deadlineOf(task).getTime() < now
         if (status === 'open' && task.status === 'done') return false
         if (status !== 'open' && status !== 'all' && status !== 'expired' && task.status !== status) return false
         if (status === 'expired' && !expired) return false
@@ -1113,7 +1113,7 @@ export async function apply(ctx) {
         if (range === 'overdue' && !expired) return false
         return true
       })
-      const decorated = rows.map(task => ({ task, expired: task.status === 'pending' && deadlineOf(task).getTime() < now }))
+      const decorated = rows.map(task => ({ task, expired: task.status !== 'done' && deadlineOf(task).getTime() < now }))
       decorated.sort((a, b) => {
         if (a.expired !== b.expired) return a.expired ? -1 : 1
         const doneA = a.task.status === 'done'
@@ -1194,7 +1194,7 @@ function renderTask(task, note) {
     task.day
       ? `日期：${task.day}（只定日期，没排时刻）`
       : `时间：${formatToolTime(task.start)}${task.end ? `–${formatToolTime(task.end)}` : ''}`,
-    `状态：${statusWord(task.status)}${task.expired ? '（已过期）' : ''}`,
+    `状态：${statusWord(task.status)}${task.expired ? `（已${task.status === 'running' ? '超时' : '过期'}）` : ''}`,
     `方式：${task.mode === 'auto' ? '代干' : '提醒'}`,
   ]
   if (task.category) parts.push(`分类：${task.category}`)
@@ -1214,7 +1214,7 @@ function renderList(value) {
   if (value.count === 0) return '任务板里没有符合条件的任务。'
   const lines = value.tasks.map((task, index) => {
     const when = task.day ? `${task.day}（未定时间）` : formatToolTime(task.start)
-    return `${index + 1}. [${statusWord(task.status)}${task.expired ? '/已过期' : ''}] ${when} · ${task.title}`
+    return `${index + 1}. [${statusWord(task.status)}${task.expired ? (task.status === 'running' ? '/已超时' : '/已过期') : ''}] ${when} · ${task.title}`
       + `${task.mode === 'auto' ? ' · 代干' : ''}${task.workspace ? ` · ${task.workspace}` : ''} (${task.id})`
   })
   return `共 ${value.count} 条：\n${lines.join('\n')}`

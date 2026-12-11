@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
         create: '建任务',
         clear: '清除',
         expiredHint: '仍可点开始',
+        overdueMark: '超时',
         repair: '待修复',
         newTitle: '任务名',
         newTitlePlaceholder: '一行能看懂',
@@ -253,6 +254,7 @@ window.__ModuleLoader__.load({
         create: 'Create',
         clear: 'Clear',
         expiredHint: 'you can still start it',
+        overdueMark: 'late',
         repair: 'Needs repair',
         newTitle: 'Task name',
         newTitlePlaceholder: 'One readable line',
@@ -506,6 +508,18 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether a task is past its window without being done — derived, never
+     * stored. A task the user has started keeps reading `running`, but flags
+     * `overdue` so lateness stays visible.
+     * @param {Record<string, any>} task - the task.
+     * @param {number} now - epoch ms.
+     * @returns {boolean} true when late and unfinished.
+     */
+    function isOverdue(task, now) {
+      return task.status !== 'done' && deadlineOf(task).getTime() < now
+    }
+
+    /**
      * Day label (`今天` / `明天` / `M/D`) for an instant.
      * @param {number} ms - epoch ms of the day.
      * @param {number} now - epoch ms.
@@ -580,14 +594,19 @@ window.__ModuleLoader__.load({
      */
     function passFilter(task, view, now) {
       const status = effectiveStatus(task, now)
-      if (view.status === 'open' && status === 'done') return false
-      else if (view.status !== 'open' && view.status !== 'all' && view.status !== status) return false
+      if (view.status === 'expired') {
+        if (!isOverdue(task, now)) return false
+      } else if (view.status === 'open') {
+        if (status === 'done') return false
+      } else if (view.status !== 'all' && view.status !== status) {
+        return false
+      }
 
       if (view.range === 'all') return true
       const start = new Date(taskStartMs(task))
       const today = startOfDay(new Date(now))
       const day = startOfDay(start)
-      if (view.range === 'overdue') return status === 'expired'
+      if (view.range === 'overdue') return isOverdue(task, now)
       if (view.range === 'today') return day.getTime() === today.getTime()
       if (view.range === 'tomorrow') return day.getTime() === today.getTime() + 86400000
       if (view.range === 'week') {
@@ -616,8 +635,8 @@ window.__ModuleLoader__.load({
         if (sort === 'status') {
           return STATUS_ORDER.indexOf(effectiveStatus(a, now)) - STATUS_ORDER.indexOf(effectiveStatus(b, now))
         }
-        const expiredA = effectiveStatus(a, now) === 'expired'
-        const expiredB = effectiveStatus(b, now) === 'expired'
+        const expiredA = isOverdue(a, now)
+        const expiredB = isOverdue(b, now)
         if (expiredA !== expiredB) return expiredA ? -1 : 1
         const doneA = a.status === 'done'
         const doneB = b.status === 'done'
@@ -766,7 +785,9 @@ window.__ModuleLoader__.load({
 .bt-row.sel{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}
 .bt-gutter{width:26px;flex:0 0 26px;display:flex;align-items:center;justify-content:center}
 .bt-dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-idle-primary,#6f7a8d)}
-.bt-dot.running{background:var(--dsw-alias-brand-primary,#4d6bfe);box-shadow:0 0 0 3px rgba(77,107,254,.18)}
+.bt-dot.running{background:var(--dsw-alias-link, #4176e6);box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-link, #4176e6) 22%, transparent)}
+.bt-dot.late{box-shadow:0 0 0 3px var(--bt-row-bg,var(--dsw-alias-bg-base)),0 0 0 5px var(--dsw-alias-state-error-primary,#e5564b)}
+.bt-late{color:var(--dsw-alias-state-error-primary,#e5564b)}
 .bt-dot.done{background:var(--dsw-alias-state-done-primary,#3aa76d)}
 .bt-dot.expired{background:var(--dsw-alias-state-error-primary,#e5564b)}
 .bt-cell{padding-right:10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary);font-size:12px;box-sizing:border-box}
@@ -1877,11 +1898,14 @@ select.bt-input{height:32px}
               className: 'bt-ed',
               onClick: event => openPopover('end', event, task.id),
             }, task.endAt ? formatWhen(task.endAt, now) : '—')
-          case 'status':
+          case 'status': {
+            const late = isOverdue(task, now) && effectiveStatus(task, now) === 'running'
             return h('span', {
               className: 'bt-ed',
               onClick: event => openPopover('status', event, task.id),
-            }, statusWord(effectiveStatus(task, now)))
+            }, statusWord(effectiveStatus(task, now)),
+            late ? h('span', { className: 'bt-late' }, ` · ${t('overdueMark')}`) : null)
+          }
           case 'mode':
             return h('span', {
               className: 'bt-ed bt-pill ' + task.execMode,
@@ -2007,8 +2031,8 @@ select.bt-input{height:32px}
         },
         h('div', { className: 'bt-gutter' },
           h('span', {
-            className: 'bt-dot ' + status,
-            title: statusWord(status),
+            className: 'bt-dot ' + status + (isOverdue(task, now) && status === 'running' ? ' late' : ''),
+            title: statusWord(status) + (isOverdue(task, now) && status === 'running' ? ` · ${t('overdueMark')}` : ''),
             onClick: event => openPopover('status', event, task.id),
           })),
         visibleColumns.map(column => {
@@ -2121,9 +2145,10 @@ select.bt-input{height:32px}
               }, selected.title),
             h('button', { className: 'bt-x', onClick: () => setSelectedId(null), title: t('close') }, '✕')),
           h('div', { className: 'bt-state' },
-            h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) }),
+            h('span', { className: 'bt-dot ' + effectiveStatus(selected, now) + (isOverdue(selected, now) && selected.status === 'running' ? ' late' : '') }),
             statusWord(effectiveStatus(selected, now)),
             effectiveStatus(selected, now) === 'expired' ? h('span', { className: 'bt-hint' }, '· ' + t('expiredHint')) : null,
+            isOverdue(selected, now) && selected.status === 'running' ? h('span', { className: 'bt-late' }, '· ' + t('overdueMark')) : null,
             (selected.repair || []).length > 0 ? h(RepairBadge, { task: selected }) : null),
           h('div', { className: 'bt-hint' }, t('detailContent')),
           h('textarea', {
