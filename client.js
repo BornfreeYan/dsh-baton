@@ -69,6 +69,7 @@ window.__ModuleLoader__.load({
         filterStatus: '状态',
         filterRange: '时间',
         categories: '分类',
+        dragCategory: '拖动调整顺序；按分类分组时也按这个顺序',
         sort: '排序',
         sortStartAsc: '开始 ↑',
         sortStartDesc: '开始 ↓',
@@ -205,6 +206,7 @@ window.__ModuleLoader__.load({
         filterStatus: 'Status',
         filterRange: 'Time',
         categories: 'Categories',
+        dragCategory: 'Drag to reorder; grouping by category follows this order',
         sort: 'Sort',
         sortStartAsc: 'Start ↑',
         sortStartDesc: 'Start ↓',
@@ -851,6 +853,10 @@ window.__ModuleLoader__.load({
 .bt-pop-row{display:flex;gap:6px}
 .bt-pop-row .bt-btn{flex:1;justify-content:center}
 .bt-catrow{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;min-width:250px}
+.bt-catrow.dragging{opacity:.45}
+.bt-catrow.over{background:color-mix(in srgb, var(--dsw-alias-link, #4176e6) 12%, transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-link, #4176e6) 45%, transparent)}
+.bt-catdrag{cursor:grab;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:1;padding:0 2px 0 0;user-select:none;flex:0 0 auto}
+.bt-catdrag:active{cursor:grabbing}
 .bt-catrow:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .bt-catrow input[type=color]{width:20px;height:20px;border:0;background:none;padding:0;cursor:pointer;flex:0 0 20px}
 .bt-catrow input[type=text]{flex:1;min-width:0;background:var(--dsw-alias-bg-base);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);border-radius:5px;padding:3px 6px;font:inherit;font-size:12px}
@@ -2038,16 +2044,19 @@ select.bt-input{height:32px}
 
       const sections = (() => {
         if (group === 'none') return [{ key: null, rows }]
-        const order = []
         const buckets = new Map()
         for (const task of rows) {
           const key = group === 'category' ? task.categoryId : effectiveStatus(task, now)
-          if (!buckets.has(key)) {
-            buckets.set(key, [])
-            order.push(key)
-          }
+          if (!buckets.has(key)) buckets.set(key, [])
           buckets.get(key).push(task)
         }
+        // Category groups follow the category list order, not the order tasks happen to appear in.
+        const order = group === 'category'
+          ? [
+            ...categories.map(row => row.id).filter(id => buckets.has(id)),
+            ...[...buckets.keys()].filter(key => !categories.some(row => row.id === key)),
+          ]
+          : [...buckets.keys()]
         return order.map(key => ({ key, rows: buckets.get(key) }))
       })()
 
@@ -2258,7 +2267,7 @@ select.bt-input{height:32px}
         popover === null ? null : h(Popover, {
           anchor: popover.anchor,
           onClose: closePopover,
-          width: popover.kind === 'categories' ? 300
+          width: popover.kind === 'categories' ? 320
             : popover.kind === 'workspace' ? 280
               : popover.kind === 'start' || popover.kind === 'end' ? 260
                 : undefined,
@@ -2438,9 +2447,63 @@ select.bt-input{height:32px}
      */
     function CategoryPanel(props) {
       const [newColor] = useState('#4d6bfe')
+      const [drag, setDrag] = useState(null)
+
+      const commit = result => {
+        board.merge({ revision: result.revision, tasks: result.tasks, categories: result.categories })
+      }
+
+      /**
+       * Drag a category by its handle onto another row; release reorders the list.
+       * @param {PointerEvent} event - pointerdown on the handle.
+       * @param {string} draggedId - category being moved.
+       * @returns {void}
+       */
+      const beginDrag = (event, draggedId) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const startY = event.clientY
+        let moved = false
+        let overId = draggedId
+        const onMove = moveEvent => {
+          if (!moved && Math.abs(moveEvent.clientY - startY) < 4) return
+          moved = true
+          const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          const row = under && under.closest ? under.closest('[data-cat]') : null
+          if (row !== null) overId = row.getAttribute('data-cat')
+          setDrag({ id: draggedId, overId })
+        }
+        const onUp = () => {
+          document.removeEventListener('pointermove', onMove, true)
+          document.removeEventListener('pointerup', onUp, true)
+          setDrag(null)
+          if (!moved || overId === draggedId) return
+          const ids = props.categories.map(row => row.id)
+          const from = ids.indexOf(draggedId)
+          const to = ids.indexOf(overId)
+          if (from < 0 || to < 0) return
+          ids.splice(from, 1)
+          ids.splice(to, 0, draggedId)
+          apiOperate({ op: 'category.reorder', ids }).then(commit).catch(failure => props.fail(failure.message || String(failure)))
+        }
+        document.addEventListener('pointermove', onMove, true)
+        document.addEventListener('pointerup', onUp, true)
+      }
+
       return [
         h('div', { key: 'h', className: 'bt-pop-h' }, t('categories')),
-        ...props.categories.map(category => h('div', { key: category.id, className: 'bt-catrow' },
+        ...props.categories.map(category => h('div', {
+          key: category.id,
+          'data-cat': category.id,
+          className: 'bt-catrow'
+            + (drag !== null && drag.id === category.id ? ' dragging' : '')
+            + (drag !== null && drag.overId === category.id && drag.id !== category.id ? ' over' : ''),
+        },
+          h('span', {
+            className: 'bt-catdrag',
+            title: t('dragCategory'),
+            onPointerDown: event => beginDrag(event, category.id),
+          }, '≡'),
           h('input', {
             type: 'color',
             value: category.color,

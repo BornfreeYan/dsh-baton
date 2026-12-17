@@ -39,10 +39,10 @@ const EXEC_MODES = ['notify', 'auto']
 
 /** Categories every board starts with; `uncat` is the reserved fallback. */
 const SEED_CATEGORIES = [
-  { id: 'uncat', name: '未分类', color: '#6f7a8d', reserved: true },
-  { id: 'work', name: '工作', color: '#3aa76d' },
-  { id: 'study', name: '学习', color: '#4d6bfe' },
-  { id: 'life', name: '生活', color: '#8c6ce0' },
+  { id: 'uncat', name: '未分类', color: '#6f7a8d', reserved: true, order: 0 },
+  { id: 'work', name: '工作', color: '#3aa76d', order: 1 },
+  { id: 'study', name: '学习', color: '#4d6bfe', order: 2 },
+  { id: 'life', name: '生活', color: '#8c6ce0', order: 3 },
 ]
 
 /** One validation failure the caller is allowed to see. */
@@ -680,6 +680,16 @@ export async function apply(ctx) {
   }
 
   /**
+   * Every category in the user's order; missing orders sort last.
+   * @returns {Record<string, any>[]} sorted categories.
+   */
+  function sortedCategories() {
+    return [...categories.entries()]
+      .map(([, value]) => value)
+      .sort((a, b) => (typeof a.order === 'number' ? a.order : 1e9) - (typeof b.order === 'number' ? b.order : 1e9))
+  }
+
+  /**
    * Read the whole board for the page.
    * @returns {Record<string, unknown>} one snapshot.
    */
@@ -692,7 +702,7 @@ export async function apply(ctx) {
       revision,
       now: new Date().toISOString(),
       tasks: [...tasks.entries()].map(([, value]) => value),
-      categories: [...categories.entries()].map(([, value]) => value),
+      categories: sortedCategories(),
       workspaces,
       hasSchedule: service('schedule') !== undefined,
     }
@@ -806,9 +816,28 @@ export async function apply(ctx) {
         const name = requireText(body.name, '分类名', 40)
         const color = requireColor(body.color)
         const id = `c_${randomUUID().slice(0, 8)}`
-        await categories.put(id, { id, name, color })
+        const order = sortedCategories().reduce((max, row) => Math.max(max, typeof row.order === 'number' ? row.order : 0), -1) + 1
+        await categories.put(id, { id, name, color, order })
         bump()
-        return { category: { id, name, color } }
+        return { category: { id, name, color, order } }
+      }
+      case 'category.reorder': {
+        const ids = body.ids
+        if (!Array.isArray(ids) || ids.some(row => typeof row !== 'string')) bad('分类顺序必须是分类 id 的数组')
+        const known = sortedCategories().map(row => row.id)
+        if (
+          ids.length !== known.length
+          || new Set(ids).size !== ids.length
+          || !ids.every(id => known.includes(id))
+        ) {
+          bad('分类顺序不对：需要把全部分类各列一次')
+        }
+        for (let index = 0; index < ids.length; index += 1) {
+          const current = categories.get(ids[index])
+          if (current.order !== index) await categories.put(current.id, { ...current, order: index })
+        }
+        bump()
+        return {}
       }
       case 'category.update': {
         const current = categories.get(String(body.id))
@@ -1149,7 +1178,7 @@ export async function apply(ctx) {
       return {
         count: decorated.length,
         tasks: decorated.slice(0, limit).map(row => toolTaskView(row.task)),
-        categories: [...categories.entries()].map(([, value]) => ({ id: value.id, name: value.name })),
+        categories: sortedCategories().map(value => ({ id: value.id, name: value.name })),
       }
     },
   }), 'baton: baton_list')
@@ -1197,8 +1226,17 @@ async function ensureCategories(tasks, categories) {
     }
     return
   }
+  if (existing.some(([, value]) => typeof value.order !== 'number')) {
+    // One-time migration: freeze the order the table currently lists in.
+    for (let index = 0; index < existing.length; index += 1) {
+      const [, value] = existing[index]
+      if (typeof value.order === 'number') continue
+      await categories.put(value.id, { ...value, order: index })
+    }
+  }
   if (categories.get(UNCAT) === undefined) {
-    await categories.put(UNCAT, { id: UNCAT, name: '未分类', color: '#6f7a8d', reserved: true })
+    const maxOrder = [...categories.entries()].reduce((max, [, value]) => Math.max(max, typeof value.order === 'number' ? value.order : 0), -1)
+    await categories.put(UNCAT, { id: UNCAT, name: '未分类', color: '#6f7a8d', reserved: true, order: maxOrder + 1 })
   }
   for (const [, task] of [...tasks.entries()]) {
     if (categories.get(task.categoryId) === undefined) {
