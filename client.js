@@ -47,6 +47,9 @@ window.__ModuleLoader__.load({
         panel: '任务板',
         title: '任务板',
         newTask: '新建',
+        soundOn: '声音 开',
+        soundOff: '声音 关',
+        soundHint: '提醒出现时响一声',
         refresh: '刷新',
         refreshNow: '刷新',
         empty: '这个条件下没有任务',
@@ -80,6 +83,7 @@ window.__ModuleLoader__.load({
         statusPending: '未开始',
         statusRunning: '进行中',
         statusDone: '已完成',
+        doneLocked: '已完成不能改回未开始或进行中',
         statusExpired: '已过期',
         rangeAll: '全部',
         rangeToday: '今天',
@@ -179,6 +183,9 @@ window.__ModuleLoader__.load({
         panel: 'Task board',
         title: 'Task board',
         newTask: 'New',
+        soundOn: 'Sound on',
+        soundOff: 'Sound off',
+        soundHint: 'Play a short chime when a reminder appears',
         refresh: 'Refresh',
         refreshNow: 'Refresh',
         empty: 'No tasks match this filter',
@@ -212,6 +219,7 @@ window.__ModuleLoader__.load({
         statusPending: 'Not started',
         statusRunning: 'In progress',
         statusDone: 'Done',
+        doneLocked: 'Done cannot go back to not started or in progress',
         statusExpired: 'Expired',
         rangeAll: 'All',
         rangeToday: 'Today',
@@ -709,6 +717,7 @@ window.__ModuleLoader__.load({
     const STORE_GROUP = 'baton.group'
     const STORE_MODE = 'baton.viewMode'
     const STORE_SUMMARY = 'baton.showSummary'
+    const STORE_SOUND = 'baton.sound'
 
     const COLUMN_DEFS = [
       { key: 'task', label: 'colTask', fixed: true, flex: 'task' },
@@ -892,6 +901,9 @@ select.bt-input{height:32px}
 .bt-row.last .bt-gutter::before{bottom:50%}
 .bt-dot{position:relative;z-index:1;box-shadow:0 0 0 3px var(--bt-row-bg,var(--dsw-alias-bg-base))}
 .bt-dot.running{box-shadow:0 0 0 3px var(--bt-row-bg),0 0 0 6px rgba(77,107,254,.16)}
+@keyframes bt-breathe{0%,100%{opacity:.12;transform:scale(.85)}50%{opacity:.7;transform:scale(1.3)}}
+.bt-row .bt-dot.running::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:1.5px solid var(--dsw-alias-link,#4176e6);pointer-events:none;animation:bt-breathe 2.2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.bt-row .bt-dot.running::after{animation:none;opacity:.5;transform:none}}
 .bt-cal{width:100%;max-width:1040px;margin:0 auto;padding:0 clamp(20px,4vw,40px) 48px}
 .bt-calbar{display:flex;align-items:center;gap:6px;padding:2px 0 10px;position:sticky;top:0;z-index:7;background:var(--dsw-alias-bg-base)}
 .bt-calbar .bt-caltitle{color:var(--dsw-alias-label-secondary);font-size:12px;margin-left:4px}
@@ -1315,7 +1327,7 @@ select.bt-input{height:32px}
       const dayCount = 24
 
       const beginDrag = (event, task, mode) => {
-        if (event.button !== 0 || task.status === 'done') return
+        if (event.button !== 0) return
         event.preventDefault()
         event.stopPropagation()
         const startX = event.clientX
@@ -1402,7 +1414,7 @@ select.bt-input{height:32px}
       }
 
       const beginChipDrag = (event, task) => {
-        if (event.button !== 0 || task.status === 'done') return
+        if (event.button !== 0) return
         event.preventDefault()
         event.stopPropagation()
         const startX = event.clientX
@@ -1559,7 +1571,7 @@ select.bt-input{height:32px}
       for (let index = 0; index < 42; index += 1) cells.push(start + index * DAY_MS)
 
       const beginDrag = (event, task) => {
-        if (event.button !== 0 || task.status === 'done') return
+        if (event.button !== 0) return
         event.preventDefault()
         event.stopPropagation()
         const startX = event.clientX
@@ -1633,7 +1645,10 @@ select.bt-input{height:32px}
           h('div', { className: 'bt-mo-list' }, list.map(task => h('div', {
             key: task.id,
             className: 'bt-mo-item' + (task.status === 'done' ? ' done' : ''),
-            style: { borderLeftColor: categoryOf(task.categoryId).color },
+            style: (() => {
+              const color = categoryOf(task.categoryId).color
+              return { borderLeftColor: color, background: `color-mix(in srgb, ${color} 16%, transparent)` }
+            })(),
             title: `${hasTime(task) ? `${formatClock(task.startAt)} ` : ''}${task.title}`,
             onPointerDown: event => beginDrag(event, task),
           }, h('span', null, task.title)))))
@@ -1674,6 +1689,7 @@ select.bt-input{height:32px}
       })
       const [columnDrag, setColumnDrag] = useState(null)
       const [group, setGroup] = useState(() => readLocal(STORE_GROUP, 'none'))
+      const [sound, setSound] = useState(() => readLocal(STORE_SOUND, true) !== false)
       const [detailWidth, setDetailWidth] = useState(() => {
         const stored = readLocal(STORE_DETAIL_W, null)
         return typeof stored === 'number' && stored >= 280 && stored <= 640 ? stored : 340
@@ -1948,10 +1964,12 @@ select.bt-input{height:32px}
             onClick: () => setViewMode(value),
           }, label))),
         h('span', { className: 'bt-vsep' }),
-        h('button', {
-          className: 'bt-btn' + (view.status === 'open' ? '' : ' on'),
-          onClick: event => openPopover('filterStatus', event),
-        }, `${t('filterStatus')} · ${statusFilterWord(view.status)}`),
+        viewMode === 'list'
+          ? h('button', {
+            className: 'bt-btn' + (view.status === 'open' ? '' : ' on'),
+            onClick: event => openPopover('filterStatus', event),
+          }, `${t('filterStatus')} · ${statusFilterWord(view.status)}`)
+          : null,
         viewMode === 'list'
           ? h('button', {
             className: 'bt-btn' + (view.range === 'all' ? '' : ' on'),
@@ -1970,12 +1988,32 @@ select.bt-input{height:32px}
             onClick: event => openPopover('group', event),
           }, `${t('group')} · ${groupWord(group)}`)
           : null,
-        h('span', { className: 'bt-vsep' }),
+        viewMode === 'list' ? h('span', { className: 'bt-vsep' }) : null,
         viewMode === 'list'
           ? h('button', { className: 'bt-btn', onClick: event => openPopover('columns', event) }, `${t('columns')} ▾`)
           : null,
         h('button', { className: 'bt-btn', onClick: event => openPopover('categories', event) }, `${t('categories')} ▾`),
         h('span', { className: 'bt-grow' }),
+        h('button', {
+          className: 'bt-btn' + (sound ? ' on' : ''),
+          title: t('soundHint'),
+          onClick: () => {
+            const next = !sound
+            setSound(next)
+            writeLocal(STORE_SOUND, next)
+            if (next) {
+              const context = unlockAudio()
+              if (context !== null && context.state !== 'running') {
+                const resumed = context.resume()
+                if (resumed && typeof resumed.then === 'function') {
+                  resumed.then(() => playChime()).catch(() => {})
+                }
+              } else {
+                playChime()
+              }
+            }
+          },
+        }, sound ? t('soundOn') : t('soundOff')),
         typeof Notification !== 'undefined' && Notification.permission !== 'granted'
           ? h('button', {
             className: 'bt-btn',
@@ -2106,18 +2144,11 @@ select.bt-input{height:32px}
               }, t(column.label)))),
             listNodes)
 
-      const calendarTasks = tasks.filter(task => {
-        if (view.status === 'all') return true
-        if (view.status === 'open') return effectiveStatus(task, now) !== 'done'
-        if (view.status === 'expired') return effectiveStatus(task, now) === 'expired'
-        return effectiveStatus(task, now) === view.status
-      })
-
       const bodyEl = viewMode === 'list'
         ? h('div', { className: 'bt-inner' }, listBody)
         : viewMode === 'week'
-          ? h(WeekView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
-          : h(MonthView, { tasks: calendarTasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
+          ? h(WeekView, { tasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
+          : h(MonthView, { tasks, categoryOf, now, onOpen: setSelectedId, onChange: patchTask })
 
       const detailEl = selected === null ? null : h('aside', {
         className: 'bt-detail',
@@ -2340,6 +2371,13 @@ select.bt-input{height:32px}
             ]
           }
           if (popover.kind === 'status') {
+            if (task.status === 'done') {
+              return [
+                h('div', { key: 'h', className: 'bt-pop-h' }, t('filterStatus')),
+                h('div', { key: 'done', className: 'bt-pop-i on' }, t('statusDone'), h('span', { className: 'ck' }, '✓')),
+                h('div', { key: 'hint', className: 'bt-pop-h' }, t('doneLocked')),
+              ]
+            }
             return [
               h('div', { key: 'h', className: 'bt-pop-h' }, t('filterStatus')),
               ...['pending', 'running', 'done'].map(value => h('div', {
@@ -2523,6 +2561,57 @@ select.bt-input{height:32px}
 
     /** Set by apply() so the overlay can switch the main panel. */
     let openBoard = () => {}
+    /** @type {AudioContext | null} */
+    let audioContext = null
+
+    /**
+     * Create/resume the audio context. Browsers only let audio start after a
+     * user gesture, so this is called from pointer/key handlers.
+     * @returns {AudioContext | null} the context, if audio is available.
+     */
+    function unlockAudio() {
+      try {
+        if (audioContext === null) {
+          const Ctor = window.AudioContext || window.webkitAudioContext
+          if (typeof Ctor !== 'function') return null
+          audioContext = new Ctor()
+        }
+        if (audioContext.state === 'suspended') {
+          const resumed = audioContext.resume()
+          if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {})
+        }
+        return audioContext
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * A short two-note chime, synthesized so no asset is needed.
+     * Silent unless the user enabled sound and a gesture has unlocked audio.
+     * @returns {void}
+     */
+    function playChime() {
+      try {
+        if (readLocal(STORE_SOUND, true) !== true) return
+        const context = audioContext
+        if (context === null || context.state !== 'running') return
+        const origin = context.currentTime
+        for (const [frequency, offset] of [[880, 0], [1318.5, 0.14]]) {
+          const oscillator = context.createOscillator()
+          const gain = context.createGain()
+          oscillator.type = 'sine'
+          oscillator.frequency.value = frequency
+          gain.gain.setValueAtTime(0.0001, origin + offset)
+          gain.gain.exponentialRampToValueAtTime(0.2, origin + offset + 0.015)
+          gain.gain.exponentialRampToValueAtTime(0.0001, origin + offset + 0.32)
+          oscillator.connect(gain)
+          gain.connect(context.destination)
+          oscillator.start(origin + offset)
+          oscillator.stop(origin + offset + 0.34)
+        }
+      } catch { /* sound is optional */ }
+    }
 
     /**
      * Notice one task with the browser, when the page allowed it.
@@ -2562,6 +2651,17 @@ select.bt-input{height:32px}
             if (typeof layout?.selectPanel === 'function') layout.selectPanel(PANEL_ID)
           } catch { /* the panel may not be registered yet */ }
         }
+
+        // Browsers only start audio after a gesture: try to unlock on any click/key.
+        ctx.effect(() => {
+          const unlock = () => { unlockAudio() }
+          document.addEventListener('pointerdown', unlock, true)
+          document.addEventListener('keydown', unlock, true)
+          return () => {
+            document.removeEventListener('pointerdown', unlock, true)
+            document.removeEventListener('keydown', unlock, true)
+          }
+        }, 'baton: audio unlock')
 
         ctx.effect(() => {
           const style = document.createElement('style')
@@ -2655,6 +2755,7 @@ select.bt-input{height:32px}
         } catch { /* storage may be unavailable; the in-memory set still guards */ }
         notified.add(key)
         reminderBus.push({ id: task.id, title: task.title, startAt: task.startAt, endAt: task.endAt })
+        playChime()
         systemNotify(task)
       }
     }

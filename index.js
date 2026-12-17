@@ -550,7 +550,7 @@ export async function apply(ctx) {
   async function updateTask(id, patch) {
     const current = tasks.get(id)
     if (current === undefined) bad('任务不存在（可能已被删除）')
-    if (current.status === 'done') bad('已完成的任务不能再改；需要的话先新建一条')
+    if (current.status === 'done' && patch.status !== undefined && patch.status !== 'done') bad('已完成的任务不能改回去')
     const next = { ...current, repair: current.repair.slice() }
     const notes = []
 
@@ -604,8 +604,10 @@ export async function apply(ctx) {
       next.status = patch.status
     }
 
+    // A trigger exists only while a delegated task is pending and its start is
+    // still ahead. Leaving that state (done, running, notify, past) disarms it.
     const startMs = next.startAt === null ? null : Date.parse(next.startAt)
-    if (next.execMode === 'auto' && startMs !== null && startMs > Date.now()) {
+    if (next.execMode === 'auto' && next.status === 'pending' && startMs !== null && startMs > Date.now()) {
       const scheduleId = await syncSchedule(next)
       next.scheduleId = scheduleId
       if (scheduleId === null) {
@@ -620,7 +622,7 @@ export async function apply(ctx) {
         if (!gone) next.repair = [...new Set([...next.repair, 'schedule-delete-failed'])]
         next.scheduleId = null
       }
-      if (next.execMode === 'auto' && startMs !== null && startMs <= Date.now()) {
+      if (next.execMode === 'auto' && next.status === 'pending' && startMs !== null && startMs <= Date.now()) {
         next.repair = [...new Set([...next.repair, 'schedule-past'])]
         notes.push('开始时间已过，这条代干任务没有触发。')
       }
@@ -660,7 +662,18 @@ export async function apply(ctx) {
     if (current === undefined) bad('任务不存在（可能已被删除）')
     if (current.status === status) return current
     if (current.status === 'done') bad('已完成的任务不能改回去')
-    const next = { ...current, status, updatedAt: new Date().toISOString() }
+    const next = { ...current, status, repair: current.repair.slice(), updatedAt: new Date().toISOString() }
+    // The trigger exists only while the task is pending: leaving pending (started
+    // by hand or marked done before it fires) disarms it.
+    if (status !== 'pending') {
+      if (next.scheduleId !== null) {
+        const gone = await deleteSchedule(next.scheduleId)
+        if (!gone) next.repair = [...new Set([...next.repair, 'schedule-delete-failed'])]
+        next.scheduleId = null
+      }
+    } else if (next.execMode === 'auto' && next.startAt !== null && Date.parse(next.startAt) > Date.now()) {
+      next.scheduleId = await syncSchedule({ ...next, scheduleId: null })
+    }
     await tasks.put(id, next)
     bump()
     return next
@@ -723,7 +736,19 @@ export async function apply(ctx) {
       }
       const delivery = view.lastDelivery
       if (delivery !== undefined && Date.parse(delivery.scheduledAt) >= Date.parse(task.startAt)) {
-        await tasks.put(task.id, { ...task, status: 'running', updatedAt: new Date().toISOString() })
+        // The one-shot trigger has fired: fold its receipt into the task and
+        // drop the now-useless trigger record (triggers only exist while pending).
+        const gone = await deleteSchedule(task.scheduleId)
+        const repair = gone
+          ? task.repair
+          : [...new Set([...task.repair, 'schedule-delete-failed'])]
+        await tasks.put(task.id, {
+          ...task,
+          status: 'running',
+          scheduleId: gone ? null : task.scheduleId,
+          repair,
+          updatedAt: new Date().toISOString(),
+        })
         bump()
       }
     }
@@ -993,7 +1018,7 @@ export async function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'baton_update',
-    description: '改任务板上已有的一条任务：改期、改名、改内容、改执行方式、改分类或工作区，或者推进状态（pending→running→done）。已完成的（done）不能改。只传要改的字段。'
+    description: '改任务板上已有的一条任务：改期、改名、改内容、改执行方式、改分类或工作区，或者推进状态（pending→running→done）。已完成的（done）不能再改回未开始/进行中，但内容、时间仍然可以改。只传要改的字段。'
       + '把"只定日期"的任务排上时刻：给 start；把有时刻的任务退回"当天做、没定几点"：给 day。注意：改开始时间不会顺手挪结束时间，需要一起给。',
     parameters: {
       type: 'object',
