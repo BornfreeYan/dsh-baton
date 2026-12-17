@@ -944,8 +944,10 @@ select.bt-input{height:32px}
 .bt-mo-dn{padding:4px 6px 2px;font-size:11px;color:var(--dsw-alias-label-secondary);flex:0 0 auto}
 .bt-mo-cell.dim .bt-mo-dn{color:var(--dsw-alias-label-tertiary);opacity:.7}
 .bt-mo-cell.today .bt-mo-dn{color:var(--dsw-alias-brand-primary);font-weight:600}
-.bt-mo-list{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 4px 4px;scrollbar-width:thin}
-.bt-mo-item{display:flex;align-items:center;gap:5px;padding:1px 5px;margin-bottom:2px;border-radius:5px;font-size:11px;color:var(--dsw-alias-label-primary);cursor:grab;border-left:2px solid var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.bt-mo-list{flex:1 1 auto;min-height:0;max-height:108px;overflow-y:auto;overflow-x:hidden;padding:0 3px;scrollbar-width:none;-ms-overflow-style:none}
+.bt-mo-list::-webkit-scrollbar{display:none;width:0}
+.bt-mo-item{display:flex;align-items:center;gap:5px;height:20px;padding:0 5px;margin-bottom:2px;border-radius:5px;font-size:11px;color:var(--dsw-alias-label-primary);cursor:grab;border-left:2px solid var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.bt-mo-item:last-child{margin-bottom:0}
 .bt-mo-item span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .bt-mo-item.done{opacity:.45}
 .bt-ghost{position:fixed;z-index:99;pointer-events:none;opacity:.92;box-shadow:0 10px 24px rgba(0,0,0,.35);border-radius:5px;padding:2px 6px;font-size:11px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-overlay));color:var(--dsw-alias-label-primary);border-left:2px solid var(--dsw-alias-brand-primary)}
@@ -1621,7 +1623,12 @@ select.bt-input{height:32px}
 
       const tasksOf = dayMs => tasks
         .filter(task => taskDayKey(task) === dayKey(dayMs))
-        .sort((a, b) => taskStartMs(a) - taskStartMs(b))
+        .sort((a, b) => {
+          const doneA = a.status === 'done' ? 1 : 0
+          const doneB = b.status === 'done' ? 1 : 0
+          if (doneA !== doneB) return doneA - doneB
+          return taskStartMs(a) - taskStartMs(b)
+        })
 
       const nav = h('div', { className: 'bt-calbar' },
         h('button', { className: 'bt-btn', onClick: () => setOffset(0) }, t('thisWeek')),
